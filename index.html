@@ -207,7 +207,7 @@
   <div id="xp"><div id="xpbar"></div></div>
   <div id="hp"><div id="hpfill"></div><span id="hptext"></span></div>
   <div id="stam"><div id="stamfill"></div></div>
-  <div id="sneak">🤫 Skradasz się — wrogowie cię nie widzą</div>
+  <div id="sneak">🤫 Skradasz się — wrogowie, pies i odkurzacz cię nie widzą</div>
   <div id="nestbar"><div id="nestfill"></div><span id="nesttext" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;text-shadow:0 1px 2px #000"></span></div>
   <div id="toast"></div>
   <div id="upgrade">
@@ -247,7 +247,8 @@
       <b>B</b> — rozbudowa mrowiska 🏗️<br>
       <b>Q</b> — zadania za nagrody 📜<br>
       <b>Shift</b> — sprint (zużywa staminę) 💨<br>
-      <b>Ctrl</b> (trzymaj) albo <b>C</b> (włącz/wyłącz) — skradanie: wrogowie i pies cię nie widzą 🤫<br>
+      <b>Ctrl</b> (trzymaj) albo <b>C</b> (włącz/wyłącz) — skradanie: wrogowie, pies i odkurzacz cię nie widzą 🤫<br>
+      Skradając się, dotknij odkurzacza, żeby na niego wskoczyć 🧹 (<b>E</b> / spacja — zeskok)<br>
       <b>M</b> — duża mapa 🗺️<br>
       <b>Esc</b> — menu i pauza<br>
       <b>Cel:</b> zbierz 20 mrówek w kolonii! 🐜<br>
@@ -755,6 +756,7 @@ function hurtPlayer(n, msg) {
   floatText(player.scene, player.x, player.y - 20, `-${n} ❤️`, '#f87171');
   beep(160, 0.25, 'sawtooth', 0.12);
   if (player.hp <= 0) {
+    if (player.riding) dismountVacuum(true);
     player.hp = playerMaxHp(); player.carry = []; player.safe = 2;
     player.scene = 'nest'; player.x = N.store.x + 40; player.y = N.store.y;
     toast('Zemdlałeś! 😵 Inne mrówki zaniosły cię do mrowiska. Jedzenie przepadło.', 4);
@@ -1001,6 +1003,7 @@ window.addEventListener('keydown', e => {
   if (e.ctrlKey && state === 'play' && /^Key[ADSEQBM]$/.test(e.code)) e.preventDefault();
   if (MOVE_CODES[e.code] && !e.metaKey && !e.altKey) move[MOVE_CODES[e.code]] = true;
   if (k.startsWith('arrow') || k === ' ') e.preventDefault();
+  if ((k === 'e' || k === ' ') && state === 'play' && player.riding) { e.preventDefault(); dismountVacuum(); return; }
   if (k === 'e' && state === 'play' && nearStore()) takeRoyal();
   else if ((k === ' ' || k === 'e') && state === 'play') feedQueen('worker');
   if (k >= '1' && k <= String(ANT_TYPES.length) && state === 'play') feedQueen(ANT_TYPES[+k - 1].id);
@@ -1124,7 +1127,7 @@ function saveGame() {
     enemy: { alive: enemy.alive, hp: enemy.hp, stock: enemy.stock, respawn: enemy.respawn, seen: enemy.seen },
     enemies: enemies.filter(e => !e.dead).map(e => ({ role: e.role, x: e.x, y: e.y, hp: e.hp, inside: e.inside, carry: ids(e.carry), raid: !!e.raid, homing: !!e.homing })),
     ball: { x: BALL.x, y: BALL.y },
-    vac: { x: vac.x, y: vac.y, hp: vac.hp, bat: vac.bat, stun: vac.stun, mode: vac.mode === 'chase' ? 'roam' : vac.mode },
+    vac: { x: vac.x, y: vac.y, hp: vac.hp, bat: vac.bat, stun: vac.stun, mode: vac.mode === 'chase' || vac.mode === 'ride' ? 'roam' : vac.mode },
   };
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(d)); } catch {}
 }
@@ -1378,6 +1381,8 @@ function update(dt) {
     const ddx = t.x - player.x, ddy = t.y - player.y;
     if (Math.hypot(ddx, ddy) > 5) { dx = ddx; dy = ddy; }
   }
+  if (player.riding) { rideVacuum(dx, dy, dt); dx = 0; dy = 0; } // jazda na odkurzaczu: klawisze sterują odkurzaczem
+  if (player.fling) { updateFling(dt); dx = 0; dy = 0; } // lot po zrzuceniu z odkurzacza
   const len = Math.hypot(dx, dy);
   player.idleT = len > 0 ? 0 : (player.idleT || 0) + dt;
   // Stamina: sprint (Shift) ją zużywa; po wyczerpaniu trzeba odpocząć, aż wróci do 30
@@ -1464,7 +1469,12 @@ function update(dt) {
       player.seenYard = true;
       toast('Jesteś w ogrodzie! 🌳 Odkurzacz tu nie wjedzie, a w trawie rosną truskawki 🍓 i jagody 🫐', 4.5);
     }
-    if (player.safe <= 0 && vacActive() && !isHigh(player) && dist(player, vac) < vac.r + 6) {
+    if (!player.riding && sneaking() && !vacOff && vac.stun <= 0 && !player.vacHint && dist(player, vac) < vac.r + 140) {
+      player.vacHint = true;
+      toast('🤫 Odkurzacz cię nie widzi… Podkradnij się i dotknij go, żeby na niego wskoczyć! 🧹', 3.5);
+    }
+    if (!player.riding && !player.fling && sneaking() && !vacOff && vac.stun <= 0 && !(vac.rageT > 0) && !isHigh(player) && dist(player, vac) < vac.r + 8) mountVacuum();
+    else if (!player.riding && !player.fling && player.safe <= 0 && vacActive() && !isHigh(player) && dist(player, vac) < vac.r + 6) {
       const dmg = 25 + tier() * 5;
       player.carry = [];
       dust('salon', player.x, player.y, 16, 20);
@@ -1661,6 +1671,7 @@ function updateWorker(w, dt) {
   vacHitWorker(w);
 }
 function vacHitWorker(w) {
+  if (player.riding) return; // twój odkurzacz nie rozjeżdża twoich mrówek
   if (vacActive() && !isHigh(w) && dist(w, vac) < vac.r + 5) {
     w.carry = []; w.target = null;
     knockback(w, vac, vac.r + 40);
@@ -2240,9 +2251,97 @@ function vacPlan(goal) {
   path.push({ x: goal.x, y: goal.y });
   return path;
 }
+// ---------- Jazda na odkurzaczu ----------
+// Skradając się, możesz dotknąć odkurzacza i na niego wskoczyć. Klawisze ruchu (albo mysz) nim kierują,
+// E lub spacja — zeskok. Odkurzacz z tobą na grzbiecie dalej rozbija niebieskie mrówki, ale nie twoje.
+const RIDE_SPEED = 150, RIDE_MAX = 15; // po 15 s jazdy odkurzacz jest wściekły i zrzuca mrówkę
+const vacRage = () => player?.riding ? Math.min(1, (player.rideT || 0) / RIDE_MAX) : (vac.rageT > 0 ? 1 : 0);
+const angDiff = (a, b) => (((a - b) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
+function mountVacuum() {
+  player.riding = true; player.rideT = 0; vac.growlT = 4;
+  vac.mode = 'ride'; vac.path = null; mods.sneakToggle = false;
+  sparkle('salon', vac.x, vac.y, '#fde047', 18);
+  beep(660, 0.08, 'triangle'); setTimeout(() => beep(880, 0.12, 'triangle'), 90);
+  toast(`Wskoczyłeś na odkurzacz! 🧹 Kieruj WASD / strzałkami, E albo spacja — zeskocz. Po ${RIDE_MAX} s się wkurzy i cię zrzuci!`, 4.5);
+}
+function dismountVacuum(quiet) {
+  if (!player.riding) return;
+  player.riding = false;
+  vac.mode = 'roam'; vac.cool = 5;
+  for (const off of [Math.PI / 2, -Math.PI / 2, Math.PI, 0, Math.PI * 0.75, -Math.PI * 0.75]) {
+    const a = vac.a + off, x = vac.x + Math.cos(a) * (vac.r + 18), y = vac.y + Math.sin(a) * (vac.r + 18);
+    if (walkable('salon', x, y)) { player.x = x; player.y = y; break; }
+  }
+  player.safe = Math.max(player.safe, 1.5);
+  vac.a = Math.atan2(vac.y - player.y, vac.x - player.x); vac.turn = 3; // odkurzacz odjeżdża od ciebie, zamiast od razu w ciebie wjechać
+  if (!quiet) mods.sneakToggle = true; // zeskakujesz po cichu — dalej się skradasz
+  dust('salon', player.x, player.y, 6, 8);
+  if (!quiet) toast('Zeskoczyłeś z odkurzacza! 🐜 Nadal się skradasz (C — wyłącz).', 2.5);
+}
+// Wściekły odkurzacz kręci się w miejscu i wyrzuca mrówkę wysoko w powietrze, potem ją goni
+function buckOff() {
+  player.riding = false; player.rideT = 0;
+  let x1 = vac.x, y1 = vac.y;
+  const base = vac.a + (Math.random() < 0.5 ? 1 : -1) * Math.PI / 2;
+  outer: for (const d of [150, 120, 90, 70]) for (const off of [0, 0.6, -0.6, 1.2, -1.2, Math.PI / 2, -Math.PI / 2]) {
+    const a = base + off, x = vac.x + Math.cos(a) * d, y = vac.y + Math.sin(a) * d;
+    if (walkable('salon', x, y)) { x1 = x; y1 = y; break outer; }
+  }
+  player.fling = { t: 0, x0: vac.x, y0: vac.y, x1, y1 };
+  player.carry = [];
+  vac.spinT = 0.9; vac.rageT = 7; vac.mode = 'chase'; vac.chaseT = 0; vac.cool = 0; vac.alert = 0;
+  mods.sneakToggle = false;
+  camShake(0.45);
+  sparkle('salon', vac.x, vac.y, '#f87171', 22);
+  floatText('salon', vac.x, vac.y - 40, '😡 WYNOCHA!', '#f87171');
+  beep(70, 0.35, 'sawtooth', 0.12); setTimeout(() => beep(55, 0.4, 'square', 0.1), 160);
+  toast('Odkurzacz się wściekł i cię zrzucił! 😡 Zgubiłeś jedzenie — uciekaj!', 3.5);
+}
+function updateFling(dt) {
+  const f = player.fling;
+  f.t += dt;
+  const k = Math.min(1, f.t / 0.8);
+  player.x = f.x0 + (f.x1 - f.x0) * k; player.y = f.y0 + (f.y1 - f.y0) * k;
+  player.flyH = 15 * (1 - k) + 85 * Math.sin(Math.PI * k);
+  if (k >= 1) {
+    player.fling = null; player.flyH = 0; player.elev = 0;
+    dust('salon', player.x, player.y, 12, 14); camShake(0.25);
+    floatText('salon', player.x, player.y - 20, '💫', '#fde047');
+    hurtPlayer(10, 'Bęc! Wylądowałeś na podłodze. -10 ❤️');
+  }
+}
+function rideVacuum(dx, dy, dt) {
+  if (vacOff || vac.stun > 0 || player.scene !== 'salon') { dismountVacuum(true); return; }
+  vac.mode = 'ride';
+  // Złość narasta: coraz trudniej sterować, warczy, dymi, a na koniec zrzuca mrówkę
+  player.rideT = (player.rideT || 0) + dt;
+  const rage = vacRage();
+  if (player.rideT >= RIDE_MAX) { buckOff(); return; }
+  if (rage > 0.45) vac.a += rand(-1, 1) * (rage - 0.45) * dt * 14;
+  vac.growlT = (vac.growlT ?? 3) - dt;
+  if (rage > 0.35 && vac.growlT <= 0) {
+    vac.growlT = 2.4 - rage * 1.6;
+    floatText('salon', vac.x, vac.y - 34, rage > 0.75 ? '😡 GRRR!' : '😠', rage > 0.75 ? '#f87171' : '#fca5a5');
+    beep(rage > 0.75 ? 85 : 130, 0.18, 'sawtooth', 0.08);
+    if (rage > 0.75) camShake(0.15);
+  }
+  if (rage > 0.5 && Math.random() < dt * rage * 10) {
+    fx.push({ kind: 'dust', scene: 'salon', x: vac.x + rand(-14, 14), y: vac.y + rand(-14, 14), vx: rand(-6, 6), vy: rand(-40, -20), life: 1.1, max: 1.1, size: rand(5, 9), color: rage > 0.8 ? '#57534e' : '#a8a29e' });
+  }
+  if (Math.hypot(dx, dy) > 0) {
+    vac.a += angDiff(Math.atan2(dy, dx), vac.a) * Math.min(1, dt * 7);
+    const sp = RIDE_SPEED * speedMul(), nx = vac.x + Math.cos(vac.a) * sp * dt, ny = vac.y + Math.sin(vac.a) * sp * dt;
+    if (!vacBlocked(nx, ny, vac.r)) { vac.x = nx; vac.y = ny; player.walk += dt * 0.3; }
+    else if ((vac.bumpCd = (vac.bumpCd || 0) - dt) <= 0) { vac.bumpCd = 0.5; beep(110, 0.06, 'square', 0.05); dust('salon', vac.x + Math.cos(vac.a) * vac.r, vac.y + Math.sin(vac.a) * vac.r, 4, 6); }
+  }
+  player.x = vac.x; player.y = vac.y; player.angle = vac.a;
+}
 function updateVacuum(dt) {
   const T = tier(), sp = 60 + T * 18;
   if (vacOff) return;
+  vac.rageT = Math.max(0, (vac.rageT || 0) - dt); vac.spinT = Math.max(0, (vac.spinT || 0) - dt);
+  if (player.riding) { vac.hp = Math.min(vacMaxHp(), vac.hp + dt); return; } // jedziesz — odkurzacz słucha ciebie
+  if (vac.spinT > 0) return; // kręci się w miejscu po zrzuceniu mrówki
   if (vac.stun > 0) {
     vac.stun -= dt; vac.a += dt * 3; vac.mode = 'roam';
     if (vac.stun <= 0) {
@@ -2286,7 +2385,8 @@ function updateVacuum(dt) {
   }
   const dP = dist(vac, player);
   const high = player.scene === 'salon' && isHigh(player);
-  const canSee = player.scene === 'salon' && inHouse(player.x, player.y) && player.safe <= 0 && dist(player, HOLE) > safeR() && !high && clearLine(vac, player);
+  // Skradająca się mrówka jest dla odkurzacza niewidoczna (ale jeśli przypadkiem na nią najedzie, nadal zaboli)
+  const canSee = player.scene === 'salon' && inHouse(player.x, player.y) && player.safe <= 0 && dist(player, HOLE) > safeR() && !high && !sneaking() && clearLine(vac, player);
   if (vac.mode === 'chase' && high && !vac.gaveUp) {
     vac.gaveUp = true;
     toast('Jesteś wysoko — odkurzacz cię nie dosięgnie! 😎', 2.5);
@@ -2301,7 +2401,9 @@ function updateVacuum(dt) {
   }
   if (vac.mode === 'chase') {
     vac.chaseT += dt; vac.alert += dt;
-    if (!canSee || dP > 360 + T * 40 || vac.chaseT > 5 + T * 1.5) { vac.mode = 'roam'; vac.cool = 3; }
+    // Wściekły (po zrzuceniu mrówki) goni dalej, nawet gdy mrówka chwilę jest nietykalna albo się skrada
+    const angry = vac.rageT > 0 && player.scene === 'salon' && inHouse(player.x, player.y) && !high && dP < 500;
+    if ((!canSee && !angry) || (!angry && dP > 360 + T * 40) || vac.chaseT > 5 + T * 1.5 + (angry ? 3 : 0)) { vac.mode = 'roam'; vac.cool = 3; }
   }
 
   if (vac.mode === 'chase') {
@@ -4678,18 +4780,23 @@ function makeVacuum() {
 function updateVacuumMesh(t) {
   const u = vacMesh.userData, chase = vac.mode === 'chase', stun = vac.stun > 0;
   vacMesh.visible = !vacOff;
-  vacMesh.position.set(vac.x + (chase ? rand(-1, 1) : 0), 0, vac.y + (chase ? rand(-1, 1) : 0));
-  vacMesh.rotation.y = -vac.a;
+  // Złość: drży coraz mocniej, podskakuje i kołysze się; po zrzuceniu kręci się w kółko
+  const rage = vacRage(), amp = (chase ? 1 : 0) + Math.max(0, rage - 0.25) * 4;
+  vac.shake = { x: rand(-1, 1) * amp, z: rand(-1, 1) * amp, y: rage > 0.6 ? Math.abs(Math.sin(t * 26)) * (rage - 0.6) * 6 : 0 };
+  vacMesh.position.set(vac.x + vac.shake.x, vac.shake.y, vac.y + vac.shake.z);
+  vacMesh.rotation.y = -vac.a - (vac.spinT > 0 ? (0.9 - vac.spinT) * 22 : 0);
   vacMesh.scale.setScalar(vac.r / 42);
-  vacMesh.rotation.z = stun ? 0.12 : 0;
+  vacMesh.rotation.z = stun ? 0.12 : Math.sin(t * 31) * 0.06 * Math.max(0, rage - 0.5) * 2;
+  vacMesh.rotation.x = Math.sin(t * 23) * 0.05 * Math.max(0, rage - 0.5) * 2;
+  u.eyes?.forEach(e => e.material.color.set(rage > 0.75 ? '#fecaca' : '#f8fafc'));
   const chg = vac.mode === 'charge', dock = vac.mode === 'dock';
   if (dockLed) dockLed.material.emissive.set(chg ? (Math.floor(t * 3) % 2 ? '#22c55e' : '#14532d') : '#22c55e');
-  u.led.material.emissive.set(stun ? '#000000' : chg ? (Math.floor(t * 3) % 2 ? '#facc15' : '#422006') : dock ? '#f97316' : chase ? (Math.floor(t * 8) % 2 ? '#ef4444' : '#450a0a') : (Math.floor(t * 2) % 2 ? '#22c55e' : '#052e16'));
+  u.led.material.emissive.set(stun ? '#000000' : rage > 0.75 ? (Math.floor(t * 12) % 2 ? '#ef4444' : '#450a0a') : rage > 0.4 ? (Math.floor(t * 5) % 2 ? '#f97316' : '#431407') : chg ? (Math.floor(t * 3) % 2 ? '#facc15' : '#422006') : dock ? '#f97316' : chase ? (Math.floor(t * 8) % 2 ? '#ef4444' : '#450a0a') : (Math.floor(t * 2) % 2 ? '#22c55e' : '#052e16'));
   u.pupils.forEach(p => { p.visible = !stun; });
   u.xs.forEach(p => { p.visible = stun; });
-  u.brows.forEach(b => { b.visible = chase; });
-  for (const { b, side } of u.brushes) b.rotation.y = t * 14 * side;
-  u.glow.visible = chase;
+  u.brows.forEach(b => { b.visible = chase || rage > 0.4; });
+  for (const { b, side } of u.brushes) b.rotation.y = t * (14 + rage * 30) * side;
+  u.glow.visible = chase || rage > 0.6;
   u.glow.material.opacity = 0.3 + Math.sin(t * 12) * 0.15;
 }
 
@@ -5204,6 +5311,14 @@ function drawSalonOverlay(t) {
   }
   if (!vacOff) {
     const vp = toScreen(vac.x, vac.y, 30);
+    if (player.riding) {
+      // Pasek złości: zielony → pomarańczowy → czerwony; przy końcu mruga
+      const rg = vacRage(), w = 96, bx = vp.x - w / 2, by = vp.y - 66, left = Math.max(0, RIDE_MAX - player.rideT);
+      const blink = rg > 0.8 && Math.floor(t * 8) % 2;
+      rrect(bx, by, w, 11, 5.5, 'rgba(0,0,0,0.7)');
+      rrect(bx + 2, by + 2, (w - 4) * rg, 7, 3.5, blink ? '#fef2f2' : rg > 0.75 ? '#ef4444' : rg > 0.4 ? '#f97316' : '#22c55e');
+      pill(`${rg > 0.75 ? '😡' : rg > 0.4 ? '😠' : '🙂'} zrzuci cię za ${left.toFixed(1)} s`, vp.x, by - 12, rg > 0.75 ? '#fecaca' : '#fef3c7', rg > 0.75 ? 'rgba(239,68,68,0.7)' : 'rgba(120,53,15,0.7)');
+    }
     if (vac.stun > 0) pill(`💫 Ogłuszony jeszcze ${Math.ceil(vac.stun)} s`, vp.x, vp.y + 34, '#e7e5e4', 'rgba(168,162,158,0.6)');
     else if (dist(player, vac) < 500 || vac.hp < vacMaxHp()) {
       if (tier() > 1) pill(`🧹 poziom ${tier()}`, vp.x, vp.y + 34, '#fecaca', 'rgba(239,68,68,0.6)');
@@ -5356,7 +5471,8 @@ function draw(t) {
   const sc = player.scene, S = sc === 'salon' ? salonScene : nestScene;
   if (sc === 'nest' && !nestBg) buildNest();
   if (sc === 'salon') updateSalon3d(t, dt); else updateNest3d(t, dt);
-  const elev = elevOf(player, sc, dt);
+  // Na odkurzaczu siedzimy na jego pokrywie; po zrzuceniu lecimy łukiem
+  const elev = player.riding ? 15.5 * vac.r / 42 + (vac.shake?.y || 0) : player.fling ? player.flyH : elevOf(player, sc, dt);
   const pm = sync(player, () => makeAnt(PAL.player, 1.4), S);
   pm.visible = !(player.safe > 0 && Math.floor(t * 10) % 2);
   placeAnt(pm, player, elev);
@@ -5365,6 +5481,14 @@ function draw(t) {
   pm.scale.setScalar(pm.userData.base * (1 - fk * 0.85));
   if (fk) { pm.position.y = elev - fk * 14; pm.rotation.z = Math.sin(t * 20) * 0.3 * fk; }
   if (sneaking()) { pm.scale.y *= 0.68; pm.position.y -= 0.8; } // skradanie: mrówka przyciśnięta do ziemi
+  if (player.riding && vac.shake) {
+    // Trzęsie się razem z rozzłoszczonym odkurzaczem, macha nóżkami, gdy jest groźnie
+    const rg = vacRage();
+    pm.position.x += vac.shake.x; pm.position.z += vac.shake.z;
+    pm.rotation.z = Math.sin(t * 29) * 0.12 * rg; pm.rotation.x = Math.sin(t * 21) * 0.1 * rg;
+    if (rg > 0.7) for (const L of pm.userData.legs) L.pivot.rotation.x = Math.sin(t * 30 + L.phase * 2) * 0.5;
+  }
+  if (player.fling) { pm.rotation.x = player.fling.t * 16; pm.rotation.z = player.fling.t * 9; } // koziołkuje w powietrzu
   const dd = player.dogDeath;
   if (dd && dd.px !== undefined) {
     // Lot mrówki złapanej przez psa (pozycję liczy updateDogDeath)
