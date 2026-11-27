@@ -82,7 +82,7 @@
   }
   #build.show { display: flex; }
   #menuBtn {
-    position: absolute; top: 56px; right: 58px; font-size: 16px; padding: 6px 10px;
+    position: absolute; top: 56px; right: 12px; font-size: 16px; padding: 6px 10px;
     background: rgba(28, 18, 9, 0.8); box-shadow: none; border: 1px solid rgba(251, 191, 36, 0.3);
   }
   #menu {
@@ -102,22 +102,8 @@
   #help { display: none; max-width: 420px; text-align: left; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(251, 191, 36, 0.3); border-radius: 12px; padding: 12px 16px; line-height: 1.7; font-size: 15px; }
   #help.show { display: block; }
   #help b { color: #fde68a; }
-  #devBtn {
-    position: absolute; top: 56px; right: 12px; font-size: 16px; padding: 6px 10px;
-    background: rgba(28, 18, 9, 0.8); box-shadow: none; border: 1px solid rgba(251, 191, 36, 0.3);
-  }
-  #dev {
-    position: absolute; top: 96px; right: 12px; width: 230px; display: none;
-    background: rgba(15, 10, 5, 0.94); border: 1px solid #a16207; border-radius: 12px;
-    padding: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-  }
-  #dev.show { display: block; }
-  #dev h3 { margin: 0 0 8px; font-size: 14px; color: #fbbf24; }
-  #dev .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  #dev button { font-size: 12px; padding: 7px 6px; border-radius: 8px; box-shadow: 0 2px 0 #78350f; }
-  #dev .wide { grid-column: span 2; }
   #questBtn {
-    position: absolute; top: 56px; right: 104px; font-size: 16px; padding: 6px 10px;
+    position: absolute; top: 56px; right: 58px; font-size: 16px; padding: 6px 10px;
     background: rgba(28, 18, 9, 0.8); box-shadow: none; border: 1px solid rgba(251, 191, 36, 0.3);
   }
   #questBtn .badge {
@@ -242,17 +228,14 @@
       <b>Chodzenie:</b> strzałki / WASD albo przytrzymaj myszkę<br>
       <b>E</b> w spiżarni — weź jedzenie dla królowej 👑<br>
       <b>E / spacja</b> przy królowej — urodź robotnicę<br>
-      <b>1–7</b> przy królowej — wybierz rodzaj mrówki<br>
+      <b>1–8</b> przy królowej — wybierz rodzaj mrówki<br>
       <b>B</b> — rozbudowa mrowiska 🏗️<br>
       <b>Q</b> — zadania za nagrody 📜<br>
       <b>Esc</b> — menu i pauza<br>
-      <b>`</b> albo <b>F2</b> — panel deweloperski 🛠️<br>
       <b>Cel:</b> zbierz 20 mrówek w kolonii! 🐜<br>
       💾 Gra zapisuje się sama co kilka sekund
     </div>
   </div>
-  <button id="devBtn" title="Panel deweloperski (`)">🛠️</button>
-  <div id="dev"><h3>🛠️ Panel deweloperski</h3><div class="grid" id="devGrid"></div></div>
   <div id="queenPanel"></div>
   <button id="buildBtn"></button>
   <div id="build">
@@ -274,7 +257,7 @@
       <button id="startHelp">❓ Jak grać</button>
     </div>
     <div id="help2" class="helpbox"></div>
-    <p class="small">Strzałki / WASD albo przytrzymaj myszkę lub palec · 1–7 — wybór mrówki u królowej · E — jedzenie dla królowej · B — rozbudowa · Esc — menu</p>
+    <p class="small">Strzałki / WASD albo przytrzymaj myszkę lub palec · 1–8 — wybór mrówki u królowej · E — jedzenie dla królowej · B — rozbudowa · Esc — menu</p>
   </div>
 </div>
 
@@ -340,6 +323,56 @@ const TREE = { x: 3480, y: 190, r: 34, s: 1, apples: true }, POND = { x: 3690, y
 const TREES = [TREE, { x: -520, y: 1500, r: 36, s: 1.1 }, { x: 1300, y: -430, r: 34, s: 1 }, { x: 2500, y: -400, r: 30, s: 0.9 }, { x: -480, y: 2380, r: 30, s: 0.9 }];
 const BUSHES = [{ x: 700, y: -500, r: 44 }, { x: 2100, y: -270, r: 44, berry: true }, { x: -600, y: 250, r: 44 }, { x: 3300, y: 2480, r: 42 }, { x: 1100, y: 2500, r: 42 }, { x: -150, y: -480, r: 44 }];
 const OBST = [POND, ...TREES, ...BUSHES];
+// Żaba na liściu w stawie: łapie językiem jedzenie niesione przez gracza
+const FROG = { x: POND.x + 55, y: POND.y + 40 }, FROG_REACH = 130, LICK_T = 0.7;
+let frog = { cd: 0, lick: null, warned: false };
+
+// Mgła na mapie domu i ogrodu: odkrywa ją gracz i zwiadowcy. Jedzenie widać na mapie (i robotnice po nie chodzą)
+// dopiero, gdy ktoś je zobaczy.
+const FOG = { cell: 50, sight: 220, scoutSight: 270, t: 0, dirty: true };
+FOG.w = Math.ceil((WORLD.x1 - WORLD.x0) / FOG.cell); FOG.h = Math.ceil((WORLD.y1 - WORLD.y0) / FOG.cell);
+const fogSeen = new Uint8Array(FOG.w * FOG.h);
+function fogReveal(x, y, R) {
+  const C = FOG.cell, ci = (x - WORLD.x0) / C, cj = (y - WORLD.y0) / C, rr = R / C;
+  for (let j = Math.max(0, Math.floor(cj - rr)); j <= Math.min(FOG.h - 1, Math.ceil(cj + rr)); j++)
+    for (let i = Math.max(0, Math.floor(ci - rr)); i <= Math.min(FOG.w - 1, Math.ceil(ci + rr)); i++) {
+      const k = j * FOG.w + i;
+      if (!fogSeen[k] && Math.hypot(i + 0.5 - ci, j + 0.5 - cj) <= rr) { fogSeen[k] = 1; FOG.dirty = true; }
+    }
+}
+const fogOpen = (x, y) => {
+  const i = Math.floor((x - WORLD.x0) / FOG.cell), j = Math.floor((y - WORLD.y0) / FOG.cell);
+  return i < 0 || j < 0 || i >= FOG.w || j >= FOG.h || fogSeen[j * FOG.w + i] === 1;
+};
+function resetFog() {
+  fogSeen.fill(0); FOG.dirty = true;
+  fogReveal(HOLE.x, HOLE.y, 260); fogReveal(HOLE2.x, HOLE2.y, 260);
+}
+function updateFog(dt) {
+  FOG.t -= dt;
+  if (FOG.t > 0) return;
+  FOG.t = 0.15;
+  const eyes = player.scene === 'salon' ? [[player, FOG.sight]] : [];
+  for (const w of workers) if (w.type === 'scout' && !w.dead && w.scene === 'salon') eyes.push([w, FOG.scoutSight]);
+  for (const [e, R] of eyes) {
+    fogReveal(e.x, e.y, R);
+    for (const f of foods) if (!f.seen && dist(e, f) < R) f.seen = true;
+  }
+}
+let fogCanvas = null;
+function fogImage() {
+  if (!fogCanvas) { fogCanvas = document.createElement('canvas'); fogCanvas.width = FOG.w; fogCanvas.height = FOG.h; FOG.dirty = true; }
+  if (FOG.dirty) {
+    FOG.dirty = false;
+    const c = fogCanvas.getContext('2d'), img = c.createImageData(FOG.w, FOG.h), p = img.data;
+    for (let k = 0; k < fogSeen.length; k++) {
+      const h = Math.sin(k * 12.9898) * 43758.5453, n = Math.floor((h - Math.floor(h)) * 14);
+      p[k * 4] = 52 + n; p[k * 4 + 1] = 44 + n; p[k * 4 + 2] = 40 + n; p[k * 4 + 3] = fogSeen[k] ? 0 : 238;
+    }
+    c.putImageData(img, 0, 0);
+  }
+  return fogCanvas;
+}
 const inHouse = (x, y) => x >= 0 && x < HOUSE.w && y >= 0 && y < HOUSE.h;
 const ROOMS = [
   { id: 'salon', name: 'Salon', x: 0, y: 0, w: 1600, h: 1100 },
@@ -520,6 +553,7 @@ const ANT_TYPES = [
   { id: 'nurse', name: 'Pielęgniarka', icon: '💚', cost: 12, desc: 'pilnuje jaj i leczy', speed: 135, cap: 0, size: 1.05, pal: 'nurse', needs: 'hospital', hp: 45 },
   { id: 'farmer', name: 'Farmer', icon: '🧑‍🌾', cost: 10, desc: 'dba o ogród grzybowy', speed: 110, cap: 0, size: 1.1, pal: 'farmer', needs: 'garden', hp: 50, hat: 'straw' },
   { id: 'herder', name: 'Hodowca mszyc', icon: '🐛', cost: 10, desc: 'doi mszyce, zbiera słodką rosę', speed: 110, cap: 0, size: 1.1, pal: 'herder', needs: 'aphids', hp: 50, hat: 'cap' },
+  { id: 'scout', name: 'Zwiadowca', icon: '🔭', cost: 9, desc: 'bardzo szybki, ale słaby · odkrywa mapę i jedzenie', speed: 240, cap: 0, size: 0.85, pal: 'scout', hp: 18 },
 ];
 const antType = id => ANT_TYPES.find(t => t.id === id);
 const needName = T => BUILDINGS.find(B => B.id === T.needs).name;
@@ -539,6 +573,24 @@ const BUILDINGS = [
 ];
 let built = new Set(), digAt = {};
 const has = id => built.has(id);
+// Sypialnie: każda daje miejsce dla ANTS_PER_DORM mrówek, można je budować bez końca (łańcuch w dół mrowiska)
+const NEST_H0 = NEST.h, ANTS_PER_DORM = 5;
+let dormCount = 1;
+const dormId = k => k === 1 ? 'dorm' : `dorm${k}`;
+const dormIds = () => Array.from({ length: dormCount }, (_, i) => dormId(i + 1));
+const maxAnts = () => dormCount * ANTS_PER_DORM;
+const population = () => workers.filter(w => !w.dead).length + eggs.length;
+const dormBuilding = k => ({
+  id: dormId(k), name: 'Sypialnia', icon: '💤', cost: 15 + (k - 2) * 5, desc: `+${ANTS_PER_DORM} miejsc dla mrówek`,
+  room: { x: k % 2 ? 600 : 705, y: 950 + (k - 2) * 145, r: 70 }, from: dormId(k - 1), dorm: true,
+});
+function addRoom(B) {
+  built.add(B.id);
+  N[B.id] = { x: B.room.x, y: B.room.y };
+  CHAMBERS.push({ ...B.room, name: B.name });
+  TUNNELS.push([B.from, B.id]);
+  if (B.dorm) { dormCount++; NEST.h = Math.max(NEST.h, B.room.y + B.room.r + 90); }
+}
 const speedMul = () => has('gym') ? 1.2 : 1;
 const costOf = T => Math.max(3, T.cost - (has('throne') ? 3 : 0));
 const safeR = () => has('tower') ? 280 : SAFE_R;
@@ -576,6 +628,8 @@ let toastTimer = 0;
 
 function reset() {
   built = new Set(); digAt = {};
+  dormCount = 1; NEST.h = NEST_H0;
+  for (const k in N) if (/^dorm\d+$/.test(k)) delete N[k];
   vacOff = false;
   CHAMBERS.length = BASE_CHAMBERS; TUNNELS.length = BASE_TUNNELS;
   nestBg = null;
@@ -589,6 +643,8 @@ function reset() {
   if (DIFF().peace) enemy.alive = false;
   stock = START_FOOD; spawnTimer = 0; eatTimer = eatEvery(); won = false; time = 0;
   Object.assign(BALL, { x: 3700, y: 330, vx: 0, vy: 0 });
+  frog = { cd: 0, lick: null, warned: false };
+  resetFog();
   vac = { x: 1200, y: 950, r: 42, a: Math.PI, turn: 3, mode: 'roam', cool: 0, chaseT: 0, alert: 0, stun: 0, hp: 90, gaveUp: false, bat: 100 };
   for (let i = 0; i < 5; i++) spawnFood();
   queen = { full: 100, care: 100, hintF: false, hintC: false };
@@ -714,10 +770,21 @@ const hospitalPath = via2 => [...(via2 ? [] : [N.junction]), N.store, N.nursery,
 function pickExit(w) {
   if (w.type === 'soldier') return player.scene === 'salon' && roughDist(player, HOLE2) < roughDist(player, HOLE);
   let a = Infinity, b = Infinity;
-  for (const f of foods) { a = Math.min(a, roughDist(HOLE, f)); b = Math.min(b, roughDist(HOLE2, f)); }
+  for (const f of foods) if (f.seen) { a = Math.min(a, roughDist(HOLE, f)); b = Math.min(b, roughDist(HOLE2, f)); }
   return Math.random() < (b < a ? 0.8 : 0.1);
 }
-const DRAIN = { worker: 1.1, carrier: 1.1, runner: 1.6, soldier: 1.3, nurse: 0.9, farmer: 1.0, herder: 1.0 };
+const DRAIN = { worker: 1.1, carrier: 1.1, runner: 1.6, soldier: 1.3, nurse: 0.9, farmer: 1.0, herder: 1.0, scout: 1.5 };
+// Zwiadowca biegnie w nieodkryte miejsca; jeśli wszystko odkryte — w te, w których dawno nikogo nie było
+function pickScoutTarget(w) {
+  let best = null, bs = Infinity;
+  for (let n = 0; n < 50; n++) {
+    const x = rand(WORLD.x0 + 60, WORLD.x1 - 60), y = rand(WORLD.y0 + 60, WORLD.y1 - 60);
+    if (!walkable('salon', x, y) || hiddenStrip(x, y)) continue;
+    const s = (fogOpen(x, y) ? 1400 : 0) + dist(w, { x, y }) * 0.5 + rand(0, 350);
+    if (s < bs) { bs = s; best = { x, y }; }
+  }
+  return best || { x: HOLE.x + rand(-150, 150), y: HOLE.y + rand(60, 200) };
+}
 const NEST_ONLY = ['nurse', 'farmer', 'herder'];
 const FARM = {
   farmer: { room: 'garden', item: { id: 'mushroom', v: 3 }, fx: ['🌱', '💧'], done: '🍄' },
@@ -734,7 +801,12 @@ function tire(w, T, dt) {
   }
 }
 function restInNest(w, T, dt) {
-  const node = restOf(T.id), c = N[node];
+  let node = restOf(T.id);
+  if (node === 'dorm') {
+    if (!dormIds().includes(w.bed)) w.bed = pickOne(dormIds());
+    node = w.bed;
+  }
+  const c = N[node];
   if (dist(w, c) > 50) {
     w.sleeping = false;
     w.path = nestRoute(nodeAt(w), node).concat([{ x: c.x + rand(-28, 28), y: c.y + rand(-8, 28) }]);
@@ -876,16 +948,21 @@ window.addEventListener('keydown', e => {
   if (k >= '1' && k <= String(ANT_TYPES.length) && state === 'play') feedQueen(ANT_TYPES[+k - 1].id);
   if (k === 'b') { if (state === 'build') closeBuild(); else openBuild(); }
   if (k === 'q') { if (state === 'quests') closeQuests(); else openQuests(); }
+  if (k === 'm' && state !== 'menu') toggleMap();
+  if (k === 'escape' && mapOpen) { toggleMap(false); return; }
   if (k === 'escape' && state === 'quests') { closeQuests(); return; }
   if (k === 'escape' && state === 'build') closeBuild();
   else if (k === 'escape' && state === 'play') openMenu();
   else if (k === 'escape' && state === 'pause') closeMenu();
-  if (k === '`' || k === 'f2') { e.preventDefault(); $('dev').classList.toggle('show'); }
   if (k === 'enter' && (state === 'menu' || state === 'win') && document.activeElement !== startBtn) startBtn.click();
 });
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; pointer = null; });
-canvas.addEventListener('pointerdown', e => { pointer = screenPos(e); canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', e => {
+  const p = screenPos(e), m = miniRect;
+  if (state === 'play' && (mapOpen || (m && p.x >= m.x && p.x <= m.x + m.w && p.y >= m.y && p.y <= m.y + m.h))) { toggleMap(); return; }
+  pointer = p; canvas.setPointerCapture(e.pointerId);
+});
 canvas.addEventListener('pointermove', e => { if (pointer) pointer = screenPos(e); });
 canvas.addEventListener('pointerup', () => { pointer = null; });
 canvas.addEventListener('pointercancel', () => { pointer = null; });
@@ -911,6 +988,7 @@ function feedQueen(id) {
   if (T.needs && !has(T.needs)) return toast(`${T.icon} ${T.name} potrzebuje budynku: ${needName(T)}. Rozbuduj mrowisko! 🏗️`);
   if (queen.full <= 0) return toast('Królowa jest za głodna, żeby złożyć jajo! 🍽️ Przynieś jej jedzenie ze spiżarni.');
   if (eggs.length >= maxEggs()) return toast('W żłobku nie ma już miejsca — poczekaj, aż jajka się wyklują.');
+  if (population() >= maxAnts()) return toast(`Brak miejsca w sypialniach! (${population()}/${maxAnts()} 🐜) Zbuduj nową sypialnię 💤 w menu Rozbuduj.`, 4);
   if (stock < costOf(T)) return toast(`${T.icon} ${T.name} kosztuje ${costOf(T)} 🍞. Przynieś więcej jedzenia!`);
   stock -= costOf(T);
   const slot = [...Array(maxEggs()).keys()].find(i => !eggs.some(e => e.slot === i));
@@ -940,6 +1018,12 @@ function closeBuild() {
 function renderBuild() {
   $('buildStock').textContent = `W spiżarni: ${stock} 🍞`;
   const list = $('buildList'); list.innerHTML = '';
+  const D = dormBuilding(dormCount + 1), db = document.createElement('button');
+  db.className = 'card';
+  db.innerHTML = `<span class="ico">💤</span>Sypialnia nr ${dormCount + 1}<small>+${ANTS_PER_DORM} miejsc dla mrówek (teraz ${population()}/${maxAnts()} 🐜). Można budować bez końca!</small><small><b>${D.cost} 🍞</b></small>`;
+  db.disabled = stock < D.cost;
+  db.addEventListener('click', () => build(D));
+  list.append(db);
   for (const B of BUILDINGS) {
     const b = document.createElement('button');
     const done = has(B.id), locked = B.needs && !has(B.needs);
@@ -965,7 +1049,8 @@ function saveGame() {
     player: { x: player.x, y: player.y, scene: player.scene, hp: player.hp, angle: player.angle, carry: ids(player.carry), royal: player.royal?.id || null },
     workers: workers.filter(w => !w.dead).map(w => ({ type: w.type, x: w.x, y: w.y, scene: w.scene, hp: w.hp, energy: w.energy, angle: w.angle, carry: ids(w.carry), hold: w.hold?.id || w.royal?.id || null, tired: !!w.tired, retreat: !!w.retreat })),
     eggs: eggs.map(e => ({ t: e.t, type: e.type, slot: e.slot })),
-    foods: foods.map(f => ({ s: SPOTS.indexOf(f.spot), n: f.spot.name, t: f.type.id, a: f.amount, x: f.x, y: f.y })),
+    foods: foods.map(f => ({ s: SPOTS.indexOf(f.spot), n: f.spot.name, t: f.type.id, a: f.amount, x: f.x, y: f.y, sn: f.seen ? 1 : 0 })),
+    fog: Array.from(fogSeen).join(''),
     enemy: { alive: enemy.alive, hp: enemy.hp, stock: enemy.stock, respawn: enemy.respawn, seen: enemy.seen },
     enemies: enemies.filter(e => !e.dead).map(e => ({ role: e.role, x: e.x, y: e.y, hp: e.hp, inside: e.inside, carry: ids(e.carry), raid: !!e.raid, homing: !!e.homing })),
     ball: { x: BALL.x, y: BALL.y },
@@ -983,11 +1068,10 @@ function loadGame() {
   for (const id of d.built) {
     const B = BUILDINGS.find(b => b.id === id);
     if (!B) continue;
-    built.add(id); digAt[id] = -99;
-    N[id] = { x: B.room.x, y: B.room.y };
-    CHAMBERS.push({ ...B.room, name: B.name });
-    TUNNELS.push([B.from, id]);
+    addRoom(B); digAt[id] = -99;
   }
+  const extraDorms = d.built.filter(id => /^dorm\d+$/.test(id)).length;
+  for (let k = 2; k <= extraDorms + 1; k++) { addRoom(dormBuilding(k)); digAt[dormId(k)] = -99; }
   ({ score, level, xp, perks, speedLv, carryLv, hpLv, stock, time, won, spawnTimer, eatTimer, lastTier } = d);
   Object.assign(queen, d.queen);
   const types = list => list.map(typeById).filter(Boolean);
@@ -998,7 +1082,8 @@ function loadGame() {
     return o;
   });
   eggs = d.eggs;
-  foods = d.foods.filter(f => typeById(f.t)).map(f => ({ spot: SPOTS[f.s] || { x: f.x, y: f.y, name: f.n || '' }, type: typeById(f.t), amount: f.a, x: f.x, y: f.y, age: 5 }));
+  foods = d.foods.filter(f => typeById(f.t)).map(f => ({ spot: SPOTS[f.s] || { x: f.x, y: f.y, name: f.n || '' }, type: typeById(f.t), amount: f.a, x: f.x, y: f.y, age: 5, seen: !!f.sn }));
+  if (typeof d.fog === 'string' && d.fog.length === fogSeen.length) { for (let k = 0; k < fogSeen.length; k++) fogSeen[k] = d.fog.charCodeAt(k) === 49 ? 1 : 0; FOG.dirty = true; }
   Object.assign(enemy, d.enemy);
   enemies = d.enemies.map(e => ({ role: e.role, x: e.x, y: e.y, hp: e.hp, inside: e.inside, carry: types(e.carry), angle: Math.PI, walk: 0, target: null, wander: null, cd: 0, raid: e.raid, homing: e.homing }));
   if (d.nestHp !== undefined) { nestHp = d.nestHp; raidT = d.raidT; }
@@ -1015,11 +1100,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveG
 window.addEventListener('beforeunload', saveGame);
 function build(B) {
   if (has(B.id) || stock < B.cost || (B.needs && !has(B.needs))) return;
-  stock -= B.cost; built.add(B.id); digAt[B.id] = time;
+  stock -= B.cost; addRoom(B); digAt[B.id] = time;
   questEv('build');
-  N[B.id] = { x: B.room.x, y: B.room.y };
-  CHAMBERS.push({ ...B.room, name: B.name });
-  TUNNELS.push([B.from, B.id]);
   nestBg = null;
   closeBuild();
   sparkle('nest', B.room.x, B.room.y, '#d6a06a', 30);
@@ -1199,43 +1281,7 @@ function claimQuest(q, el) {
 $('questBtn').addEventListener('click', () => { $('questBtn').blur(); state === 'quests' ? closeQuests() : openQuests(); });
 $('questClose').addEventListener('click', closeQuests);
 
-// ---------- Panel deweloperski ----------
-let vacOff = false;
-function devSpawnAnt(id) {
-  workers.push({
-    type: id, x: HOLE_SPAWN.x + rand(-15, 15), y: HOLE_SPAWN.y + rand(-15, 15), angle: 0, walk: 0, cd: 0,
-    scene: 'salon', carry: [], target: null, wander: null, path: [],
-  });
-  sparkle('salon', HOLE_SPAWN.x, HOLE_SPAWN.y, '#fef9c3', 12);
-}
-const DEV_ACTIONS = [
-  ['+10 🍞', () => { stock += 10; }],
-  ['+100 🍞', () => { stock += 100; }],
-  ['+100 ⭐', () => addPoints(100)],
-  ['+1 poziom', () => addPoints(xpNeed() - xp)],
-  ...ANT_TYPES.map(T => [`+1 ${T.icon} ${T.name}`, () => devSpawnAnt(T.id)]),
-  ['+5 🐜 Robotnic', () => { for (let i = 0; i < 5; i++) devSpawnAnt('worker'); }],
-  ['🥚 Wykluj jajka', () => { for (const e of eggs) e.t = 0; }],
-  ['🍪 +3 jedzenie', () => { for (let i = 0; i < 3; i++) spawnFood(); }],
-  ['🏗️ Zbuduj wszystko', () => { for (const B of BUILDINGS) if (!has(B.id)) { stock += B.cost; build(B); } }],
-  ['🔵 +3 wrogów', () => { if (enemy.alive) ['worker', 'runner', 'carrier', 'soldier'].forEach(spawnEnemy); }],
-  ['⚔️ Atak na mrowisko', () => { if (enemy.alive) startRaid(Math.max(2, DIFF().raidSize)); }],
-  ['🏠 Napraw mrowisko', () => { nestHp = NEST_MAX; }],
-  ['🏆 Pokonaj wrogów', () => { if (enemy.alive) defeatEnemy(); }],
-  ['🧹 Odkurzacz wł/wył', () => {
-    vacOff = !vacOff;
-    if (vacOff) Object.assign(vac, { x: -5000, y: -5000, mode: 'roam' });
-    else Object.assign(vac, { x: 1200, y: 950, stun: 0, hp: vacMaxHp(), bat: 100, mode: 'roam' });
-    toast(vacOff ? 'Odkurzacz wyłączony 😴' : 'Odkurzacz znowu jeździ! 🧹', 2);
-  }, 'wide'],
-];
-for (const [text, fn, cls] of DEV_ACTIONS) {
-  const b = document.createElement('button');
-  b.textContent = text; if (cls) b.className = cls;
-  b.addEventListener('click', () => { if (state === 'menu') return; fn(); b.blur(); updateHud(); });
-  $('devGrid').append(b);
-}
-$('devBtn').addEventListener('click', () => { $('dev').classList.toggle('show'); $('devBtn').blur(); });
+let vacOff = false; // odkurzacz zawsze włączony (przełącznik był tylko w usuniętym panelu deweloperskim)
 $('buildClose').addEventListener('click', closeBuild);
 
 // ---------- Aktualizacja ----------
@@ -1404,6 +1450,8 @@ function update(dt) {
   }
   updateVacuum(dt);
   updateBall(dt);
+  updateFrog(dt);
+  updateFog(dt);
   updateFx(dt);
   questTick(dt);
   birdSong(dt);
@@ -1428,8 +1476,7 @@ function update(dt) {
   spawnTimer -= dt;
   const maxFood = 6 + Math.floor(workers.length / 3);
   if (spawnTimer <= 0) {
-    const f = foods.length < maxFood && spawnFood();
-    if (f && player.scene === 'salon' && toastTimer <= 0) toast(`Nowe jedzenie: ${f.type.name} ${f.spot.name}! ✨`, 2.5);
+    if (foods.length < maxFood) spawnFood();
     spawnTimer = Math.max(4, 9 - workers.length * 0.25);
   }
 
@@ -1502,6 +1549,10 @@ function updateWorker(w, dt) {
       w.scene = 'nest'; Object.assign(w, hole === HOLE2 ? EXIT2_SPAWN : EXIT_SPAWN);
       w.path = hole === HOLE2 ? [st] : [N.junction, st];
     }
+  } else if (T.id === 'scout') {
+    w.scoutT ??= pickScoutTarget(w);
+    w.scoutTime = (w.scoutTime ?? 10) - dt;
+    if (moveToward(w, w.scoutT, speed, dt) || dist(w, w.scoutT) < 20 || w.scoutTime <= 0) { w.scoutT = pickScoutTarget(w); w.scoutTime = 10; }
   } else {
     if (!w.target || !foods.includes(w.target)) w.target = w.carry.length ? null : pickFood(w);
     if (w.target) {
@@ -2006,6 +2057,7 @@ function updateEnemy(e, dt) {
 function pickFood(w) {
   let best = null, bestScore = Infinity;
   for (const f of foods) {
+    if (!f.seen) continue;
     const crowd = workers.filter(o => o.target === f).length;
     const score = dist(w, f) + Math.max(0, crowd - f.amount + 1) * 400;
     if (score < bestScore) { bestScore = score; best = f; }
@@ -2159,7 +2211,7 @@ function updateVacuum(dt) {
 }
 
 function updateHud() {
-  statsEl.textContent = `⭐ Poziom ${level} · ${score} pkt   🍞 ${stock}/${maxStock()}   🐜 ${workers.length}/${GOAL}   ⚠️ ${tier()}/${TIER_MAX}${eggs.length ? `   🥚 ${Math.min(...eggs.map(eggLeft))}s` : ''}`;
+  statsEl.textContent = `⭐ Poziom ${level} · ${score} pkt   🍞 ${stock}/${maxStock()}   🐜 ${workers.length}/${GOAL}   💤 ${population()}/${maxAnts()}   ⚠️ ${tier()}/${TIER_MAX}${eggs.length ? `   🥚 ${Math.min(...eggs.map(eggLeft))}s` : ''}`;
   $('xpbar').style.width = `${(xp / xpNeed()) * 100}%`;
   $('hpfill').style.width = `${Math.max(0, player.hp / playerMaxHp()) * 100}%`;
   $('hptext').textContent = `❤️ ${Math.ceil(player.hp)} / ${playerMaxHp()}`;
@@ -2174,15 +2226,16 @@ function updateHud() {
   const showQ = nearQueen() && state === 'play';
   queenPanel.classList.toggle('show', showQ);
   if (showQ) {
-    const full = eggs.length >= maxEggs();
+    const full = eggs.length >= maxEggs(), noRoom = population() >= maxAnts();
     ANT_TYPES.forEach((T, i) => {
       const b = queenPanel.children[i], locked = T.needs && !has(T.needs);
-      const html = `${T.icon} ${T.name}<small>${locked ? `🔒 potrzebny: ${needName(T)}` : full ? 'żłobek pełny' : `${costOf(T)} 🍞 · ${T.desc}`}</small>`;
+      const html = `${T.icon} ${T.name}<small>${locked ? `🔒 potrzebny: ${needName(T)}` : full ? 'żłobek pełny' : noRoom ? '💤 brak miejsca — zbuduj sypialnię' : `${costOf(T)} 🍞 · ${T.desc}`}</small>`;
       if (b.innerHTML !== html) b.innerHTML = html;
-      b.disabled = locked || full || stock < costOf(T);
+      b.disabled = locked || full || noRoom || stock < costOf(T);
     });
   }
-  const canBuild = BUILDINGS.some(B => !has(B.id) && stock >= B.cost && (!B.needs || has(B.needs)));
+  const canBuild = BUILDINGS.some(B => !has(B.id) && stock >= B.cost && (!B.needs || has(B.needs)))
+    || (population() >= maxAnts() - 1 && stock >= dormBuilding(dormCount + 1).cost);
   buildBtn.style.display = player.scene === 'nest' && state === 'play' && !showQ ? 'block' : 'none';
   const bt = `🏗️ Rozbuduj${canBuild ? ' ✨' : ''}`;
   if (buildBtn.textContent !== bt) buildBtn.textContent = bt;
@@ -2383,6 +2436,7 @@ const PAL = {
   nurse: { base: '#f9a8d4', light: '#ffffff', dark: '#831843' },
   farmer: { base: '#4d7c0f', light: '#bef264', dark: '#1a2e05' },
   herder: { base: '#0f766e', light: '#99f6e4', dark: '#042f2e' },
+  scout: { base: '#7e22ce', light: '#e9d5ff', dark: '#2e1065' },
   enemy: { base: '#1d4ed8', light: '#93c5fd', dark: '#0b1026' },
   enemyRunner: { base: '#0891b2', light: '#a5f3fc', dark: '#082f49' },
   enemyCarrier: { base: '#3b5ba5', light: '#bfdbfe', dark: '#0f172a' },
@@ -2445,19 +2499,47 @@ function star4(x, y, s) {
   ctx.closePath(); ctx.fill();
 }
 
+// Mała minimapa w rogu; klawisz M (albo kliknięcie w nią) otwiera dużą mapę na środku ekranu
+let mapOpen = false, miniRect = null;
+const toggleMap = open => { mapOpen = open ?? !mapOpen; pointer = null; };
 function drawMinimap(t) {
-  const nest = player.scene === 'nest';
+  const nest = player.scene === 'nest', big = mapOpen, R = big ? 1.8 : 1.3;
   const WW = nest ? NEST.w : WORLD.x1 - WORLD.x0, HH = nest ? NEST.h : WORLD.y1 - WORLD.y0;
-  const mw = Math.min(nest ? 230 : 290, W * (nest ? 0.36 : 0.42)), mh = mw * HH / WW, s = mw / WW;
-  const ox = W - mw - 14, oy = H - mh - 14;
-  ctx.save(); ctx.translate(ox, oy);
-  shadowed(12, 4, 0.45, () => rrect(-6, -22, mw + 12, mh + 28, 12, 'rgba(28,18,9,0.92)'));
-  ctx.strokeStyle = 'rgba(251,191,36,0.45)'; ctx.lineWidth = 1.2;
-  ctx.beginPath(); ctx.roundRect(-6, -22, mw + 12, mh + 28, 12); ctx.stroke();
-  ctx.font = '800 11px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fde68a';
-  ctx.fillText(nest ? '🕳️ Mapa mrowiska' : '🏠 Mapa domu i ogrodu', 0, -11);
-  ctx.save(); ctx.beginPath(); ctx.roundRect(0, 0, mw, mh, 6); ctx.clip();
-  const dot = (x, y, r, fill, stroke) => { ctx.beginPath(); ctx.arc(x * s, y * s, r, 0, 7); ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); } };
+  const orgX = nest ? 0 : WORLD.x0, orgY = nest ? 0 : WORLD.y0;
+  let s, mw, mh;
+  if (big) {
+    // Duża mapa: cały teren na środku ekranu
+    s = Math.min(W * 0.86 / WW, (H - 190) / HH); mw = WW * s; mh = HH * s;
+    const ox = (W - mw) / 2, oy = Math.max(150, (H - mh) / 2 + 40), head = 30;
+    miniRect = null;
+    ctx.fillStyle = 'rgba(12,8,4,0.55)'; ctx.fillRect(0, 0, W, H);
+    ctx.save(); ctx.translate(ox, oy);
+    shadowed(12, 4, 0.45, () => rrect(-6 * R, -head, mw + 12 * R, mh + head + 6 * R, 12, 'rgba(28,18,9,0.92)'));
+    ctx.strokeStyle = 'rgba(251,191,36,0.45)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.roundRect(-6 * R, -head, mw + 12 * R, mh + head + 6 * R, 12); ctx.stroke();
+    ctx.font = '800 16px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fde68a';
+    ctx.fillText(nest ? '🕳️ Mapa mrowiska' : '🏠 Mapa domu i ogrodu', 0, -head / 2);
+    ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(253,230,138,0.7)'; ctx.font = '700 13px system-ui';
+    ctx.fillText('M / Esc — zamknij', mw, -head / 2);
+    ctx.textAlign = 'left';
+    ctx.save(); ctx.beginPath(); ctx.roundRect(0, 0, mw, mh, 6); ctx.clip();
+  } else {
+    // Mała mapa: okrągła, przybliżona wokół mrówki
+    const rad = Math.round(Math.min(78, W * 0.13, H * 0.17)), cx = W - rad - 16, cy = H - rad - 16;
+    s = rad / (nest ? 330 : 560); mw = WW * s; mh = HH * s;
+    miniRect = { x: cx - rad, y: cy - rad, w: rad * 2, h: rad * 2 };
+    ctx.save();
+    shadowed(12, 4, 0.45, () => { ctx.beginPath(); ctx.arc(cx, cy, rad + 5, 0, 7); ctx.fillStyle = 'rgba(28,18,9,0.92)'; ctx.fill(); });
+    ctx.beginPath(); ctx.arc(cx, cy, rad + 5, 0, 7); ctx.strokeStyle = 'rgba(251,191,36,0.55)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.font = '800 10px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    rrect(cx - 13, cy - rad - 13, 26, 15, 7, 'rgba(28,18,9,0.92)');
+    ctx.fillStyle = '#fde68a'; ctx.fillText('M', cx, cy - rad - 5.5);
+    ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, rad, 0, 7); ctx.clip();
+    ctx.fillStyle = nest ? '#2a190d' : '#3a3028'; ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    ctx.translate(cx - (player.x - orgX) * s, cy - (player.y - orgY) * s);
+  }
+  // area = promień już w skali mapy (staw, drzewa); inaczej to znacznik, który na dużej mapie rośnie
+  const dot = (x, y, r, fill, stroke, area) => { ctx.beginPath(); ctx.arc(x * s, y * s, area ? r : r * R, 0, 7); ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); } };
   if (nest) {
     ctx.fillStyle = '#3b2414'; ctx.fillRect(0, 0, mw, mh);
     ctx.strokeStyle = '#c8955f'; ctx.lineCap = 'round'; ctx.lineWidth = TUNNEL_W * s;
@@ -2465,7 +2547,7 @@ function drawMinimap(t) {
     ctx.beginPath(); ctx.moveTo(N.exit.x * s, N.exit.y * s); ctx.lineTo(N.exit.x * s, 0); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(N.exit2.x * s, N.exit2.y * s); ctx.lineTo(0, N.exit2.y * s); ctx.stroke();
     for (const c of CHAMBERS) { ctx.beginPath(); ctx.arc(c.x * s, c.y * s, c.r * s, 0, 7); ctx.fillStyle = '#d6a670'; ctx.fill(); }
-    ctx.font = '9px system-ui'; ctx.textAlign = 'center';
+    ctx.font = `${Math.round(9 * R)}px system-ui`; ctx.textAlign = 'center';
     const ICON = { 'Spiżarnia': '🍞', 'Komnata królowej': '👑', 'Żłobek': '🥚', 'Sypialnia': '💤' };
     for (const B of BUILDINGS) ICON[B.name] = B.icon;
     for (const c of CHAMBERS) if (c.name && ICON[c.name]) ctx.fillText(ICON[c.name], c.x * s, c.y * s);
@@ -2478,9 +2560,9 @@ function drawMinimap(t) {
     for (const R of ROOMS) { ctx.fillStyle = RC[R.id]; ctx.fillRect(R.x * s, R.y * s, R.w * s, R.h * s); }
     ctx.fillStyle = 'rgba(60,35,15,0.35)';
     for (const f of FURN) ctx.fillRect(f.x * s, f.y * s, f.w * s, f.h * s);
-    dot(POND.x, POND.y, POND.r * s, '#60a5fa');
-    for (const T of TREES) dot(T.x, T.y, 140 * T.s * s, 'rgba(22,101,52,0.75)');
-    for (const B of BUSHES) dot(B.x, B.y, B.r * s, 'rgba(22,101,52,0.6)');
+    dot(POND.x, POND.y, POND.r * s, '#60a5fa', null, true);
+    for (const T of TREES) dot(T.x, T.y, 140 * T.s * s, 'rgba(22,101,52,0.75)', null, true);
+    for (const B of BUSHES) dot(B.x, B.y, B.r * s, 'rgba(22,101,52,0.6)', null, true);
     ctx.fillStyle = '#ecd29a'; ctx.fillRect(3500 * s, 480 * s, 260 * s, 260 * s);
     ctx.fillStyle = '#ef4444'; ctx.fillRect(2890 * s, 1000 * s, 260 * s, 200 * s);
     ctx.strokeStyle = '#fff7ed'; ctx.lineWidth = 2.2; ctx.lineCap = 'butt';
@@ -2491,25 +2573,26 @@ function drawMinimap(t) {
         a = d1;
       }
     }
-    ctx.font = '13px system-ui'; ctx.textAlign = 'center'; ctx.globalAlpha = 0.55;
+    ctx.font = `${Math.round(13 * R)}px system-ui`; ctx.textAlign = 'center'; ctx.globalAlpha = 0.55;
     const RI = { salon: '🛋️', kitchen: '🍳', bedroom: '🛏️', bath: '🛁' };
     for (const R of ROOMS) ctx.fillText(RI[R.id], (R.x + R.w / 2) * s, (R.y + R.h / 2) * s);
     ctx.globalAlpha = 1;
-    ctx.font = '10px system-ui';
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(fogImage(), WORLD.x0 * s, WORLD.y0 * s, FOG.w * FOG.cell * s, FOG.h * FOG.cell * s);
+    ctx.font = `${Math.round(10 * R)}px system-ui`;
     ctx.fillText('🏠', HOLE.x * s + 2, HOLE.y * s - 2);
     ctx.fillText('🏠', HOLE2.x * s, HOLE2.y * s);
-    ctx.fillText('🔌', DOCK.x * s, DOCK.y * s + 4);
-    if (!DIFF().peace) ctx.fillText(enemy.alive ? '🔵' : '🏳️', ENEMY_HOLE.x * s, ENEMY_HOLE.y * s);
-    for (const f of foods) dot(f.x, f.y, 2.6, '#fde047', '#92400e');
+    if (fogOpen(DOCK.x, DOCK.y)) ctx.fillText('🔌', DOCK.x * s, DOCK.y * s + 4);
+    if (!DIFF().peace && fogOpen(ENEMY_HOLE.x, ENEMY_HOLE.y)) ctx.fillText(enemy.alive ? '🔵' : '🏳️', ENEMY_HOLE.x * s, ENEMY_HOLE.y * s);
     if (!vacOff) {
       const chase = vac.mode === 'chase';
-      dot(vac.x, vac.y, Math.max(4, vac.r * s), chase ? '#ef4444' : vac.mode === 'charge' ? '#22c55e' : '#e5e7eb', '#1f2937');
+      dot(vac.x, vac.y, Math.max(4 * R, vac.r * s), chase ? '#ef4444' : vac.mode === 'charge' ? '#22c55e' : '#e5e7eb', '#1f2937');
     }
-    for (const w of workers) if (w.scene === 'salon') dot(w.x, w.y, 1.9, w.type === 'soldier' ? '#ef4444' : '#1c1917');
-    for (const e of enemies) if (e.inside <= 0) dot(e.x, e.y, e.raid ? 2.6 + Math.sin(t * 8) * 0.8 : 1.9, e.raid ? '#f43f5e' : '#3b82f6');
+    for (const w of workers) if (w.scene === 'salon') dot(w.x, w.y, w.type === 'scout' ? 2.3 : 1.9, w.type === 'soldier' ? '#ef4444' : w.type === 'scout' ? '#c084fc' : '#1c1917');
+    for (const e of enemies) if (e.inside <= 0 && (e.raid || fogOpen(e.x, e.y))) dot(e.x, e.y, e.raid ? 2.6 + Math.sin(t * 8) * 0.8 : 1.9, e.raid ? '#f43f5e' : '#3b82f6');
   }
   ctx.save();
-  ctx.translate(player.x * s, player.y * s); ctx.rotate(player.angle);
+  ctx.translate(player.x * s, player.y * s); ctx.rotate(player.angle); ctx.scale(R, R);
   ctx.beginPath(); ctx.arc(0, 0, 7 + Math.sin(t * 4) * 1.5, 0, 7); ctx.strokeStyle = 'rgba(253,224,71,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
   ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(-4, -4); ctx.lineTo(-2, 0); ctx.lineTo(-4, 4); ctx.closePath();
   ctx.fillStyle = '#f97316'; ctx.fill(); ctx.strokeStyle = '#fff7ed'; ctx.lineWidth = 1; ctx.stroke();
@@ -2646,8 +2729,18 @@ const SURF = [
   { x: 2330, y: 2240, w: 140, h: 120, top: 78 },
   { x: 1345, y: 2400, w: 130, h: 44, top: 40 },
 ];
+// Kopiec przy wyjściu do ogrodu: krater z dziurą w środku, zbocza łagodnie schodzą do trawy
+const MOUND = { pit: 22, rim: 42, r: 115, top: 46, floor: 18 };
+// Kształt kopca bez dziury: krater od dna do grzbietu, potem wypukła kopuła schodząca płasko w trawę
+function moundShape(d) {
+  if (d >= MOUND.r) return 0;
+  if (d < MOUND.rim) return MOUND.floor + (MOUND.top - MOUND.floor) * Math.sin(Math.max(0, d - MOUND.pit) / (MOUND.rim - MOUND.pit) * Math.PI / 2);
+  const k = (d - MOUND.rim) / (MOUND.r - MOUND.rim);
+  return MOUND.top * (1 - k * k) ** 2;
+}
+const moundH = (x, y) => { const d = Math.hypot(x - HOLE2.x, y - HOLE2.y); return d <= MOUND.pit ? 1.5 : moundShape(d); };
 function surfaceAt(x, y) {
-  let h = 0;
+  let h = moundH(x, y);
   for (const s of SURF) if (x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h && s.top > h) h = s.top;
   return h;
 }
@@ -2731,6 +2824,7 @@ function antMats(pal) {
   }
   return antMatCache.get(pal);
 }
+const ANT_SCALE = 0.7; // wspólna skala wszystkich mrówek (gracz, robotnice, wrogowie, królowa)
 function makeAnt(pal, s, opts = {}) {
   const M = antMats(pal), g = new THREE.Group();
   const hs = opts.head || 1, jw = opts.jaws || 1, hx = 7 + (hs - 1) * 2.5;
@@ -2784,7 +2878,7 @@ function makeAnt(pal, s, opts = {}) {
   }
   const carry = new THREE.Group(); carry.position.set(hx + 6.5 + (jw - 1) * 1.5, 5, 0); g.add(carry);
   g.userData = { legs, carry, carryKey: '', gaster, antennae, amp: 0, lastWalk: 0, seed: Math.random() * 10 };
-  g.scale.setScalar(s * 1.2);
+  g.scale.setScalar(s * 1.2 * ANT_SCALE);
   return g;
 }
 function setCarry(m, list) {
@@ -3165,7 +3259,7 @@ let yardFx = null;
 const wallG = { N: new THREE.Group(), W: new THREE.Group() };
 function buildYard(S) {
   const X0 = HOUSE.w, X1 = WORLD.x1, Z1 = WORLD.y1, WX0 = WORLD.x0, WZ0 = WORLD.y0;
-  for (const [w, h, y, color] of [[8400, 7000, -0.6, '#a9bd9c'], [X1 - WX0, Z1 - WZ0, -0.3, '#ffffff']]) {
+  for (const [w, h, y, color] of [[8400, 7000, -0.6, '#e3eaf2'], [X1 - WX0, Z1 - WZ0, -0.3, '#ffffff']]) {
     const lt = floorTex('yard'); lt.repeat.set(w / 256, h / 256);
     const lawn = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: lt, roughness: 1, color }));
     lawn.rotation.x = -Math.PI / 2; lawn.position.set((X1 + WX0) / 2, y, (Z1 + WZ0) / 2); lawn.receiveShadow = true;
@@ -3254,6 +3348,8 @@ function buildYard(S) {
   fx.ball = mesh(SPH, new THREE.MeshStandardMaterial({ map: ballTex, roughness: 0.35 }), BALL.x, BALL.r, BALL.y, BALL.r, BALL.r, BALL.r, S);
   fx.ball.rotation.set(0.5, 0.3, 0.4);
   buildGrass(S);
+  buildSnow(S);
+  buildSnowfall(S);
   const can = std('#22c55e', 0.35, { metalness: 0.3 });
   mesh(CYL_HI, can, 3450, 20, 1470, 18, 40, 18, S);
   stick(S, can, V(3466, 12, 1470), V(3504, 44, 1470), 3.5);
@@ -3306,12 +3402,9 @@ function buildYard(S) {
     mesh(DODE, i % 3 ? stone : stone2, POND.x + Math.cos(a) * rr, 4, POND.y + Math.sin(a) * rr, 13 + (i * 3) % 6, 7, 11 + (i * 7) % 5, S).rotation.y = i * 1.7;
   }
   const pad = std('#22a34a', 0.6);
-  for (const [dx, dz, r] of [[-40, 30, 18], [35, -45, 15], [55, 40, 20], [-60, -40, 13]]) mesh(CYL_HI, pad, POND.x + dx, 1.5, POND.y + dz, r, 0.6, r, S).castShadow = false;
+  for (const [dx, dz, r] of [[-40, 30, 18], [35, -45, 15], [55, 40, 30], [-60, -40, 13]]) mesh(CYL_HI, pad, POND.x + dx, 1.5, POND.y + dz, r, 0.6, r, S).castShadow = false;
   mesh(SPH_LO, std('#f9a8d4', 0.5), POND.x + 35, 4, POND.y - 45, 6, 4, 6, S);
-  fx.frog = new THREE.Group(); fx.frog.position.set(POND.x + 55, 2, POND.y + 40); fx.frog.rotation.y = -0.8; S.add(fx.frog);
-  const frogM = std('#4ade80', 0.5);
-  mesh(SPH, frogM, 0, 5, 0, 9, 6, 8, fx.frog);
-  for (const side of [-1, 1]) { mesh(SPH_LO, frogM, 5, 10, side * 4, 3, 3, 3, fx.frog); mesh(SPH_LO, std('#111827', 0.3), 6.6, 10.6, side * 4.6, 1.3, 1.3, 1.3, fx.frog); }
+  buildFrog(S);
   for (let i = 0; i < 2; i++) {
     const rg = new THREE.Mesh(new THREE.RingGeometry(9, 10.5, 32), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.4, depthWrite: false }));
     rg.rotation.x = -Math.PI / 2; rg.position.set(POND.x - 25 + i * 20, 1.5, POND.y - 5 + i * 50); S.add(rg); fx.ripples.push(rg);
@@ -3326,11 +3419,7 @@ function buildYard(S) {
   for (const [x0, z0] of [[205, -194], [-194, 657], [817, 1904], [1817, 1904]]) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) rboxAt(S, (i + j) % 2 ? stone : stone2, x0 + i * 62, 0, z0 + j * 62, 58, 1, 58, 3);
 
   // Kopiec: drugie wejście do mrowiska
-  const dirt = std('#7c4a22', 1), dirt2 = std('#946234', 1);
-  mesh(new THREE.TorusGeometry(32, 15, 10, 32), dirt2, HOLE2.x, 3, HOLE2.y, 1, 1, 0.8, S).rotation.x = Math.PI / 2;
-  const pit = new THREE.Mesh(new THREE.CircleGeometry(22, 24), new THREE.MeshBasicMaterial({ color: '#0c0603' }));
-  pit.rotation.x = -Math.PI / 2; pit.position.set(HOLE2.x, 1.5, HOLE2.y); S.add(pit);
-  for (let i = 0; i < 14; i++) { const a = i * 2.4, rr = 52 + (i * 13) % 26; mesh(DODE, i % 2 ? dirt : dirt2, HOLE2.x + Math.cos(a) * rr, 2, HOLE2.y + Math.sin(a) * rr, 5 + i % 4, 3, 5 + (i * 3) % 4, S); }
+  buildMound(S);
 
   // Zachód: pieniek, kłoda, kamienie
   mesh(CYL_HI, bark, -480, 17, 520, 40, 34, 40, S);
@@ -3410,6 +3499,124 @@ function buildYard(S) {
     fx.butterflies.push({ g, wings, x, y, rx, ry, sp: 0.35 + i * 0.07 });
   });
 }
+function buildFrog(S) {
+  // Lokalnie: +x to przód (pysk), y w górę, z na boki
+  const fx = yardFx, F = new THREE.Group();
+  F.position.set(FROG.x, 2, FROG.y); F.rotation.y = -0.8; F.scale.setScalar(1.5); S.add(F); fx.frog = F;
+  const back = std('#2f9e44', 0.4), skin = std('#51cf66', 0.4), belly = std('#fff3bf', 0.6), spotM = std('#1b5e20', 0.55);
+  const eyeM = std('#fcc419', 0.15), pupil = std('#050505', 0.1), shine = new THREE.MeshBasicMaterial({ color: '#ffffff' }), mouthM = std('#a61e4d', 0.5), cheek = std('#ff8787', 0.7);
+  const body = new THREE.Group(); F.add(body); fx.frogBody = body;
+  mesh(SPH, back, -1, 7.5, 0, 11, 7, 9, body);
+  mesh(SPH, belly, 0.5, 5, 0, 10, 4.6, 8.4, body);
+  const topY = (x, z) => 7.5 + 7 * Math.sqrt(Math.max(0, 1 - ((x + 1) / 11) ** 2 - (z / 9) ** 2));
+  for (const [x, z, s] of [[-4, 3, 2.3], [-1, -4, 1.9], [-7, -2, 1.7], [1.5, 2.5, 1.4], [-8, 3.5, 1.3], [-3, -0.5, 1.2]]) {
+    const sp = mesh(SPH_LO, spotM, x, topY(x, z) - 0.3, z, s, 0.5, s * 0.85, body);
+    sp.rotation.set(z * 0.06, 0, -(x + 1) * 0.05); sp.castShadow = false;
+  }
+  // Głowa z ruchomą żuchwą, wole i oczy
+  const head = new THREE.Group(); head.position.set(7, 8.5, 0); body.add(head); fx.frogHead = head;
+  mesh(SPH, skin, 2, 1, 0, 7.5, 4.4, 7.8, head);
+  mesh(SPH, mouthM, 3.2, -0.8, 0, 6.6, 1, 7, head);
+  const jaw = new THREE.Group(); jaw.position.set(-3, -0.6, 0); head.add(jaw); fx.frogJaw = jaw;
+  mesh(SPH, belly, 5.5, -0.9, 0, 6.6, 2.2, 7.1, jaw);
+  fx.frogThroat = mesh(SPH, std('#ffe066', 0.5), 1.5, -3.2, 0, 4, 2.3, 4.6, head);
+  fx.frogEyes = [];
+  for (const side of [-1, 1]) {
+    mesh(SPH, skin, 0.5, 3.6, side * 4.3, 3.6, 2.6, 3.4, head);
+    const eye = new THREE.Group(); eye.position.set(0.8, 5, side * 4.6); head.add(eye); fx.frogEyes.push(eye);
+    mesh(SPH, eyeM, 0, 0, 0, 3, 3, 3, eye);
+    mesh(SPH, pupil, 1.6, 0.4, side * 1.6, 1.3, 1.1, 1.8, eye).rotation.y = -side * 0.7;
+    mesh(SPH_LO, shine, 2.2, 1.6, side * 1.5, 0.55, 0.55, 0.55, eye).castShadow = false;
+    mesh(SPH_LO, cheek, 5, 0.5, side * 5.6, 1.6, 0.8, 1, head).castShadow = false;
+    mesh(SPH_LO, std('#0b3d0b', 0.5), 9.2, 2.6, side * 1.4, 0.35, 0.35, 0.35, head).castShadow = false;
+    // Tylne nogi: udo, goleń, płetwiasta stopa z palcami
+    const th = mesh(SPH, back, -6, 5.5, side * 8, 6.5, 3.6, 3.6, body); th.rotation.y = side * 0.5;
+    const sh = mesh(SPH, skin, -2, 2.4, side * 10.8, 5.6, 2, 2.2, body); sh.rotation.y = -side * 0.35;
+    mesh(SPH, skin, 2.5, 0.7, side * 12, 3.5, 0.7, 2.6, body);
+    for (const k of [-1, 0, 1]) {
+      const a = k * 0.45 - side * 0.2;
+      mesh(SPH_LO, skin, 2.5 + Math.cos(a) * 5, 0.6, side * 12 + Math.sin(a) * 5, 1.1, 0.6, 1.1, body);
+    }
+    // Przednie nóżki
+    stick(body, skin, V(6, 6, side * 4.8), V(9.5, 1, side * 6.6), 1.3);
+    mesh(SPH, skin, 10, 0.6, side * 6.8, 2.2, 0.5, 2, body);
+    for (const k of [-1, 0, 1]) mesh(SPH_LO, skin, 10 + Math.cos(k * 0.6) * 2.6, 0.5, side * 6.8 + Math.sin(k * 0.6) * 2.6, 0.8, 0.5, 0.8, body);
+  }
+  fx.tongue = mesh(CYL, std('#f06595', 0.3), 0, 0, 0, 1, 1, 1, S); fx.tongue.visible = false;
+  fx.tongueTip = mesh(SPH, std('#e64980', 0.25), 0, 0, 0, 2.8, 2.4, 2.8, S); fx.tongueTip.visible = false;
+}
+function buildMound(S) {
+  const r = seeded(404), { x: cx, y: cz } = HOLE2;
+  // Bryła kopca: obrotowy profil z wysokości moundH, potem grudki szumu i nakrapiane kolory
+  // Profil (od zewnątrz do środka): kopuła → grzbiet → krater → pionowa studnia w dół do dziury
+  const prof = [];
+  for (let i = 0; i <= 60; i++) { const k = i / 60, d = MOUND.pit + (MOUND.r - MOUND.pit) * k * k; prof.push(new THREE.Vector2(d, moundShape(d))); }
+  prof.unshift(new THREE.Vector2(MOUND.pit, 0.5));
+  const geo = new THREE.LatheGeometry(prof.reverse(), 96);
+  const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3);
+  const cHole = new THREE.Color('#120804'), cDark = new THREE.Color('#4a2c14'), cMid = new THREE.Color('#7c4a22'), cLight = new THREE.Color('#b07a45'), cSand = new THREE.Color('#d1a56e'), tmp = new THREE.Color();
+  const hash = (x, z, s) => { const v = Math.sin(Math.round(x * 10) * 12.9898 + Math.round(z * 10) * 78.233 + s) * 43758.5453; return v - Math.floor(v); };
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i), y0 = pos.getY(i), d = Math.hypot(x, z), a = Math.atan2(z, x);
+    if (d < MOUND.pit + 0.5 && y0 < MOUND.floor - 0.5) { tmp.copy(cHole); colors.set([tmp.r, tmp.g, tmp.b], i * 3); continue; }
+    const edge = Math.min(1, (d - MOUND.pit) / 6) * (1 - smooth((d - MOUND.r + 20) / 20));
+    const n = Math.sin(a * 9 + d * 0.17) * 0.45 + Math.sin(a * 17 - d * 0.29) * 0.3 + (hash(x, z, 1) - 0.5) * 0.9;
+    pos.setY(i, y0 + n * 2.4 * Math.max(0, edge));
+    const hk = y0 / MOUND.top;
+    if (d < MOUND.rim) tmp.copy(cDark).lerp(cMid, Math.max(0, (d - MOUND.pit) / (MOUND.rim - MOUND.pit)) ** 1.5);
+    else tmp.copy(cMid).lerp(cLight, Math.min(1, Math.max(0, hk * 0.8 + n * 0.3)));
+    if (hash(x, z, 2) < 0.14) tmp.lerp(cSand, 0.55);
+    tmp.multiplyScalar(0.82 + hash(x, z, 3) * 0.3);
+    colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  const hill = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+  hill.position.set(cx, 0, cz); hill.castShadow = hill.receiveShadow = true; S.add(hill);
+
+  // Wejście: ciemna dziura z miękkim cieniem na brzegu
+  const pit = new THREE.Mesh(new THREE.CircleGeometry(MOUND.pit, 32), new THREE.MeshBasicMaterial({ color: '#050201' }));
+  pit.rotation.x = -Math.PI / 2; pit.position.set(cx, 1, cz); S.add(pit);
+
+  const onMound = (d, a, lift = 0) => V(cx + Math.cos(a) * d, moundH(cx + Math.cos(a) * d, cz + Math.sin(a) * d) + lift, cz + Math.sin(a) * d);
+  // Grudki ziemi wyniesione przez mrówki
+  const grains = new THREE.InstancedMesh(DODE, std('#ffffff', 1), 160), mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color();
+  for (let i = 0; i < 160; i++) {
+    const a = r() * 6.28, d = MOUND.pit + 4 + Math.pow(r(), 0.8) * (MOUND.r - MOUND.pit + 10), s = 1.2 + r() * 2.6;
+    q.setFromAxisAngle(V(r(), r(), r()).normalize(), r() * 6.28);
+    mtx.compose(onMound(d, a, s * 0.4), q, V(s, s * 0.7, s));
+    grains.setMatrixAt(i, mtx);
+    grains.setColorAt(i, col.set(['#5b3a1f', '#7c4a22', '#946234', '#b08356', '#6b4426'][Math.floor(r() * 5)]));
+  }
+  grains.castShadow = grains.receiveShadow = true; S.add(grains);
+  // Igliwie i patyczki (budulec kopca)
+  const needle = [std('#a16207', 0.8), std('#854d0e', 0.8), std('#ca8a04', 0.8)], twig = std('#5b3a1f', 0.9);
+  for (let i = 0; i < 70; i++) {
+    const a = r() * 6.28, d = MOUND.rim - 6 + r() * (MOUND.r - MOUND.rim), t = a + (r() - 0.5) * 2.4, L = 9 + r() * 9;
+    const p = onMound(d, a, 0.8), dx = Math.cos(t) * L / 2, dz = Math.sin(t) * L / 2;
+    const A = V(p.x - dx, moundH(p.x - dx, p.z - dz) + 0.8, p.z - dz), B = V(p.x + dx, moundH(p.x + dx, p.z + dz) + 0.8, p.z + dz);
+    stick(S, needle[i % 3], A, B, 0.45);
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * 6.28 + r() * 0.6, d = MOUND.rim + 8 + r() * 30, L = 22 + r() * 18, t = a + Math.PI / 2 + (r() - 0.5);
+    const p = onMound(d, a), dx = Math.cos(t) * L / 2, dz = Math.sin(t) * L / 2;
+    const A = V(p.x - dx, moundH(p.x - dx, p.z - dz) + 1.4, p.z - dz), B = V(p.x + dx, moundH(p.x + dx, p.z + dz) + 1.4, p.z + dz);
+    stick(S, twig, A, B, 1.3);
+    stick(S, twig, A.clone().lerp(B, 0.6), V(A.x + (B.x - A.x) * 0.6 + Math.cos(t + 0.8) * 8, A.y + 3, A.z + (B.z - A.z) * 0.6 + Math.sin(t + 0.8) * 8), 0.7);
+  }
+  // Kamyki u podnóża i kilka opadłych liści
+  const stone = [std('#9ca3af', 0.9), std('#78716c', 0.9), std('#a8a29e', 0.9)];
+  for (let i = 0; i < 12; i++) {
+    const a = r() * 6.28, d = MOUND.r - 15 + r() * 25, s = 3 + r() * 4;
+    mesh(DODE, stone[i % 3], cx + Math.cos(a) * d, s * 0.35, cz + Math.sin(a) * d, s, s * 0.6, s * 0.85, S).rotation.y = r() * 6;
+  }
+  const leafM = [std('#ca8a04', 0.7), std('#c2410c', 0.7), std('#65a30d', 0.7)];
+  for (let i = 0; i < 5; i++) {
+    const a = r() * 6.28, d = MOUND.rim + r() * 45, p = onMound(d, a, 0.6);
+    const leaf = mesh(SPH_LO, leafM[i % 3], p.x, p.y, p.z, 9, 0.6, 5, S);
+    leaf.rotation.set((r() - 0.5) * 0.5, r() * 6.28, (r() - 0.5) * 0.5);
+  }
+}
 let grass = null;
 const GRASS_FREE = [
   [2790, 490, 3000, 815], [2880, 995, 3155, 1205], [3495, 475, 3765, 745], [3045, 1385, 3395, 1670],
@@ -3421,7 +3628,7 @@ function grassFree(x, y) {
   if (x > -8 && x < HOUSE.w + 8 && y > -8 && y < HOUSE.h + 8) return false;
   if (GRASS_FREE.some(([a, b, c, d]) => x > a && x < c && y > b && y < d)) return false;
   if (OBST.some(o => Math.hypot(x - o.x, y - o.y) < (o === POND ? o.r + 18 : o.s ? o.r + 22 : o.r - 8))) return false;
-  if (Math.hypot(x - HOLE2.x, y - HOLE2.y) < 52) return false;
+  if (Math.hypot(x - HOLE2.x, y - HOLE2.y) < MOUND.r - 12) return false;
   for (let i = 0; i < 10; i++) { const k = i / 9; if (Math.hypot(x - (3040 + k * 510 + Math.sin(k * 3) * 40), y - (700 + k * 810)) < 30) return false; }
   return true;
 }
@@ -3488,6 +3695,157 @@ function buildGrass(S) {
   }
   grass = { material: mat, tufts: [...chunks.values()].reduce((n, l) => n + l.length, 0), chunks: chunks.size };
 }
+
+// ---------- Śnieg na dworze ----------
+// Mapa wysokości śniegu (1 bajt na komórkę 4×4): 0 = brak śniegu, base = świeży śnieg.
+// Mrówki i piłka wygniatają w niej koleiny (z wałem po bokach), a padający śnieg powoli je zasypuje.
+const SNOW = { cell: 4, depth: 9, full: 200, low: 26, w: 0, h: 0, data: null, base: null, tex: null, dirty: false, upT: 0, fillT: 0 };
+const snowStep = (n, a, b) => { const t = Math.min(1, Math.max(0, (n - a) / (b - a))); return t * t * (3 - 2 * t); };
+function buildSnow(S) {
+  const C = SNOW.cell, w = SNOW.w = Math.ceil((WORLD.x1 - WORLD.x0) / C), h = SNOW.h = Math.ceil((WORLD.y1 - WORLD.y0) / C);
+  const data = SNOW.data = new Uint8Array(w * h), base = SNOW.base = new Uint8Array(w * h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const x = WORLD.x0 + (i + 0.5) * C, y = WORLD.y0 + (j + 0.5) * C;
+    let v = SNOW.full + Math.sin(x * 0.011 + Math.cos(y * 0.007) * 2) * 18 + Math.sin(y * 0.017 - x * 0.006) * 12 + Math.sin(x * 0.07 + y * 0.05) * 4;
+    if (x > -6 && x < HOUSE.w + 6 && y > -6 && y < HOUSE.h + 6) v = 0;
+    else if (Math.hypot(x - POND.x, y - POND.y) < POND.r + 4) v = 0;
+    else if (Math.hypot(x - HOLE2.x, y - HOLE2.y) < MOUND.pit + 3) v = 0;
+    data[j * w + i] = base[j * w + i] = Math.max(0, Math.min(250, Math.round(v)));
+  }
+  const tex = SNOW.tex = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.unpackAlignment = 1; tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
+
+  // Bryła śniegu: 4 pasy wokół domu (wnętrze domu jest bez śniegu)
+  const STEP = 7, geos = [];
+  for (const [x0, z0, x1, z1] of [[WORLD.x0, WORLD.y0, WORLD.x1, 0], [WORLD.x0, HOUSE.h, WORLD.x1, WORLD.y1], [WORLD.x0, 0, 0, HOUSE.h], [HOUSE.w, 0, WORLD.x1, HOUSE.h]]) {
+    const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0, Math.ceil((x1 - x0) / STEP), Math.ceil((z1 - z0) / STEP));
+    g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, 0.2, (z0 + z1) / 2);
+    geos.push(g);
+  }
+  const u = {
+    uSnow: { value: tex }, uRect: { value: new THREE.Vector4(WORLD.x0, WORLD.y0, w * C, h * C) },
+    uDepth: { value: SNOW.depth }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uCell: { value: C },
+  };
+  const mat = new THREE.MeshStandardMaterial({ color: '#f3f7fc', roughness: 0.82 });
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, u);
+    const head = 'uniform sampler2D uSnow;\nuniform vec4 uRect;\nuniform float uDepth;\nuniform vec2 uTexel;\nuniform float uCell;\nvarying vec2 vSW;\n';
+    sh.vertexShader = head + sh.vertexShader.replace('#include <begin_vertex>', `
+      vec3 transformed = vec3(position);
+      vSW = position.xz;
+      transformed.y += texture2D(uSnow, (position.xz - uRect.xy) / uRect.zw).r * uDepth;`);
+    sh.fragmentShader = head + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 suv = (vSW - uRect.xy) / uRect.zw;
+        float sv = texture2D(uSnow, suv).r;
+        if (sv < 0.03) discard;
+        float trail = 1.0 - smoothstep(0.12, 0.66, sv);
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.55, 0.63, 0.8), trail);
+        float gl = fract(sin(dot(floor(vSW * 0.8), vec2(12.9898, 78.233))) * 43758.5453);
+        diffuseColor.rgb += step(0.996, gl) * 0.35 * (1.0 - trail);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {
+          float sL = texture2D(uSnow, suv - vec2(uTexel.x, 0.0)).r, sR = texture2D(uSnow, suv + vec2(uTexel.x, 0.0)).r;
+          float sD = texture2D(uSnow, suv - vec2(0.0, uTexel.y)).r, sU = texture2D(uSnow, suv + vec2(0.0, uTexel.y)).r;
+          vec3 nW = normalize(vec3((sL - sR) * uDepth, 2.0 * uCell, (sD - sU) * uDepth));
+          normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+        }`);
+  };
+  for (const g of geos) {
+    const m = new THREE.Mesh(g, mat);
+    m.receiveShadow = true;
+    S.add(m);
+  }
+}
+function snowStamp(x, y, R) {
+  const C = SNOW.cell, w = SNOW.w, data = SNOW.data, base = SNOW.base;
+  const ci = (x - WORLD.x0) / C, cj = (y - WORLD.y0) / C, rr = R / C, ext = rr * 1.6;
+  const i0 = Math.max(0, Math.floor(ci - ext)), i1 = Math.min(w - 1, Math.ceil(ci + ext));
+  const j0 = Math.max(0, Math.floor(cj - ext)), j1 = Math.min(SNOW.h - 1, Math.ceil(cj + ext));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const k = j * w + i, v = data[k];
+    if (!v) continue;
+    const d = Math.hypot(i + 0.5 - ci, j + 0.5 - cj) / rr;
+    if (d < 1) {
+      const t = Math.round(SNOW.low + (base[k] - SNOW.low) * snowStep(d, 0.35, 1));
+      if (v > t) { data[k] = t; SNOW.dirty = true; }
+    } else if (d < 1.6 && v >= base[k] - 6) {
+      const t = Math.min(255, Math.round(base[k] + 30 * Math.sin((d - 1) / 0.6 * Math.PI)));
+      if (t > v) { data[k] = t; SNOW.dirty = true; }
+    }
+  }
+}
+function updateSnow(dt) {
+  if (!SNOW.tex) return;
+  if (player.scene === 'salon') {
+    const press = (e, R) => {
+      if (inHouse(e.x, e.y) || surfaceAt(e.x, e.y) > 2) return;
+      const px = e._snx ?? e.x, py = e._sny ?? e.y, gap = Math.hypot(e.x - px, e.y - py);
+      if (e._snx !== undefined && gap < 1) return;
+      e._snx = e.x; e._sny = e.y;
+      // Przy szybkim ruchu dostemplowujemy punkty pośrednie, żeby koleina była ciągła (bez skoków przy teleportach)
+      const n = gap < 60 ? Math.ceil(gap / (R * 0.6)) : 1;
+      for (let s = 1; s <= n; s++) snowStamp(px + (e.x - px) * s / n, py + (e.y - py) * s / n, R);
+    };
+    const antR = size => 5.6 * size * 1.2 * ANT_SCALE;
+    if (!player.flush) press(player, antR(1.4));
+    for (const w of workers) if (w.scene === 'salon' && !w.dead) press(w, antR(antType(w.type).size));
+    for (const e of enemies) if (!e.dead && !(e.inside > 0)) press(e, antR(ENEMY_TYPES[e.role].size || 1.1));
+    if (Math.hypot(BALL.vx, BALL.vy) > 1) press(BALL, BALL.r * 0.75);
+  }
+  // Padający śnieg powoli zasypuje koleiny i rozgarnia wały
+  SNOW.fillT -= dt;
+  if (SNOW.fillT <= 0) {
+    SNOW.fillT = 1.5;
+    const data = SNOW.data, base = SNOW.base;
+    for (let k = 0; k < data.length; k++) {
+      const v = data[k], b = base[k];
+      if (v === b || !v) continue;
+      data[k] = v < b ? Math.min(b, v + 2) : v - 1;
+      SNOW.dirty = true;
+    }
+  }
+  SNOW.upT -= dt;
+  if (SNOW.dirty && SNOW.upT <= 0) { SNOW.tex.needsUpdate = true; SNOW.dirty = false; SNOW.upT = 1 / 30; }
+}
+function buildSnowfall(S) {
+  const N = 5000, BOX = V(2000, 320, 1700), r = seeded(909);
+  const pos = new Float32Array(N * 3), seed = new Float32Array(N);
+  for (let i = 0; i < N; i++) { pos[i * 3] = r() * BOX.x; pos[i * 3 + 1] = r() * BOX.y; pos[i * 3 + 2] = r() * BOX.z; seed[i] = r(); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uTime: { value: 0 }, uCenter: { value: V(0, 0, 0) }, uBox: { value: BOX }, uScale: { value: 1 }, uHouse: { value: new THREE.Vector4(-10, -10, HOUSE.w + 10, HOUSE.h + 10) } },
+    vertexShader: `
+      uniform float uTime, uScale; uniform vec3 uCenter, uBox; uniform vec4 uHouse;
+      attribute float aSeed; varying float vA;
+      void main() {
+        vec3 p = position;
+        p.y = mod(p.y - uTime * (16.0 + aSeed * 14.0), uBox.y);
+        p.x += sin(uTime * 0.6 + aSeed * 40.0) * 14.0 + uTime * 9.0;
+        p.z += cos(uTime * 0.45 + aSeed * 23.0) * 10.0 + uTime * 3.0;
+        p.xz = mod(p.xz - uCenter.xz + uBox.xz * 0.5, uBox.xz) + uCenter.xz - uBox.xz * 0.5;
+        bool inHouse = p.x > uHouse.x && p.x < uHouse.z && p.z > uHouse.y && p.z < uHouse.w;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = inHouse ? 0.0 : uScale * (1.6 + aSeed * 1.8);
+        vA = 0.55 + 0.45 * aSeed;
+      }`,
+    fragmentShader: `
+      varying float vA;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        gl_FragColor = vec4(1.0, 1.0, 1.0, vA * smoothstep(0.5, 0.15, d));
+      }`,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false; pts.renderOrder = 5;
+  S.add(pts);
+  yardFx.snowfall = mat;
+}
 function ballBlocked(x, y) {
   const r = BALL.r;
   if (x < WORLD.x0 + r + 28 || y < WORLD.y0 + r + 28 || x > WORLD.x1 - r - 14 || y > WORLD.y1 - r - 14) return true;
@@ -3541,6 +3899,62 @@ function moveBall(dt) {
   if (hit && sp > 60 && player.scene === 'salon' && dist(player, BALL) < 600) beep(140 + Math.random() * 30, 0.08, 'sine', 0.08);
   if (ballBlocked(BALL.x, BALL.y)) { BALL.x -= BALL.vx * dt; BALL.y -= BALL.vy * dt; }
 }
+function updateFrog(dt) {
+  frog.cd -= dt;
+  const L = frog.lick, here = player.scene === 'salon' && !player.flush, d = dist(player, FROG);
+  if (L) {
+    L.t += dt;
+    if (!L.done) {
+      if (here) Object.assign(L, { tx: player.x, ty: player.y, elev: player.elev || 0 });
+      if (L.t >= LICK_T / 2) {
+        L.done = true;
+        if (here && player.carry.length && d < FROG_REACH + 40) {
+          L.item = player.carry.pop();
+          floatText('salon', player.x, player.y - 22, `-1 ${FOOD_ICON[L.item.id] || '🍞'}`, '#f87171');
+          toast(`Żaba zabrała ci językiem: ${L.item.name}! 🐸 Omijaj staw, gdy niesiesz jedzenie.`, 3);
+          beep(180, 0.12, 'sawtooth', 0.08); setTimeout(() => beep(120, 0.18, 'sine', 0.1), 120);
+        }
+      }
+    }
+    if (L.t >= LICK_T) { frog.lick = null; frog.cd = L.item ? 4 : 1.5; }
+    return;
+  }
+  if (!here || !player.carry.length) return;
+  if (!frog.warned && d < FROG_REACH + 110) { frog.warned = true; toast('🐸 Żaba łakomie patrzy na twoje jedzenie… Trzymaj się z dala od stawu!', 3); }
+  if (frog.cd <= 0 && d < FROG_REACH) {
+    frog.lick = { t: 0, tx: player.x, ty: player.y, elev: player.elev || 0 };
+    beep(900, 0.06, 'square', 0.05);
+  }
+}
+function animFrog(fx, t, dt) {
+  const F = fx.frog, L = frog.lick;
+  const tgt = L ? { x: L.tx, y: L.ty } : player.scene === 'salon' && dist(player, FROG) < 320 ? player : null;
+  const want = tgt ? -Math.atan2(tgt.y - FROG.y, tgt.x - FROG.x) : -0.8;
+  const dA = ((want - F.rotation.y) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
+  F.rotation.y += dA * Math.min(1, dt * (L ? 18 : 3));
+  F.position.y = 2 + (L ? 0 : Math.pow(Math.max(0, Math.sin(t * 0.9)), 10) * 10);
+  fx.frogThroat.scale.set(4, 2.3 + Math.max(0, Math.sin(t * 3.2)) * 1.8, 4.6);
+  const blink = t % 4.3 < 0.13 || (t + 0.4) % 9.7 < 0.1;
+  fx.frogEyes.forEach(e => { e.scale.y = blink ? 0.12 : 1; });
+  const open = L ? Math.min(1, Math.sin(Math.min(1, L.t / LICK_T) * Math.PI) * 2.5) : 0;
+  fx.frogJaw.rotation.z = -open * 0.55;
+  fx.frogHead.rotation.z = open * 0.12;
+  fx.frogBody.rotation.z = -open * 0.12;
+  const tongue = fx.tongue, tip = fx.tongueTip;
+  tongue.visible = tip.visible = !!L;
+  if (!L) { if (fx.tongueFood) { fx.tongueFood.removeFromParent(); fx.tongueFood = null; } return; }
+  F.updateMatrixWorld(true);
+  const mouth = F.localToWorld(V(15, 7.5, 0));
+  const half = LICK_T / 2, k = L.t < half ? L.t / half : Math.max(0, 1 - (L.t - half) / half);
+  const end = mouth.clone().lerp(V(L.tx, L.elev + 4, L.ty), 1 - (1 - k) ** 3);
+  const dir = end.clone().sub(mouth), len = Math.max(0.01, dir.length());
+  tongue.position.copy(mouth).addScaledVector(dir, 0.5);
+  tongue.quaternion.setFromUnitVectors(UP, dir.normalize());
+  tongue.scale.set(1.4, len, 1.4);
+  tip.position.copy(end);
+  if (L.item && !fx.tongueFood) { fx.tongueFood = makeFoodMesh(L.item); fx.tongueFood.scale.setScalar(4); F.parent.add(fx.tongueFood); }
+  if (fx.tongueFood) fx.tongueFood.position.copy(end).add(V(0, -1, 0));
+}
 function updateYard(t, dt) {
   const fx = yardFx;
   const B = fx.ball, sp = Math.hypot(BALL.vx, BALL.vy);
@@ -3570,7 +3984,12 @@ function updateYard(t, dt) {
     for (const w of b.wings) w.pv.rotation.x = -w.side * f;
   });
   fx.ripples.forEach((rg, i) => { const k = (t * 0.35 + i / 2) % 1; rg.scale.setScalar(1 + k * 5); rg.material.opacity = 0.45 * (1 - k); });
-  fx.frog.position.y = 2 + Math.pow(Math.max(0, Math.sin(t * 0.9)), 10) * 12;
+  animFrog(fx, t, dt);
+  updateSnow(dt);
+  if (fx.snowfall) {
+    const u = fx.snowfall.uniforms;
+    u.uTime.value = t; u.uCenter.value.copy(camTarget); u.uScale.value = zoom() * renderer3.getPixelRatio();
+  }
 }
 function buildRooms(S, wallM, trim) {
   for (const R of ROOMS.slice(1)) {
@@ -4072,8 +4491,8 @@ function buildNest() {
     mesh(BOX, std('#dc2626', 0.5), x, 3.2, y + 8, 22, 1, 7, nestStatic);
     mesh(BOX, std('#dc2626', 0.5), x, 3.2, y + 8, 7, 1, 22, nestStatic);
   }
-  {
-    const { x, y } = N.dorm;
+  for (const id of dormIds()) {
+    const { x, y } = N[id];
     for (const [ox, oz, rot] of [[-30, -8, 0.2], [0, -18, -0.1], [30, -8, -0.3], [-22, 26, 0.1], [18, 28, -0.2]]) {
       const bed = mesh(SPH_LO, std('#a3e635', 0.75), x + ox, 1.2, y + 15 + oz, 13, 1.6, 7.5, nestStatic);
       bed.rotation.y = rot;
@@ -4160,7 +4579,7 @@ function buildNestDynamic() {
 
 const SHELVES = [
   { x: 274, z: 262, along: 'x', L: 100 },
-  { x: 158, z: 345, along: 'z', L: 112 },
+  { x: 166, z: 298, along: 'z', L: 80 }, // odsunięta od tunelu do ogrodu (exit2)
   { x: 110, z: 66, along: 'x', L: 90, pantry: true },
   { x: 46, z: 135, along: 'z', L: 90, pantry: true },
   { x: 112, z: 110, along: 'x', L: 80, pantry: true },
@@ -4354,7 +4773,7 @@ function pill(text, x, y, color = '#fff7ed', border = 'rgba(251,191,36,0.6)', fo
   ctx.fillStyle = color; ctx.fillText(text, x, y + 0.5);
 }
 function drawSalonOverlay(t) {
-  if (dist(player, HOLE2) < 320) { const h = toScreen(HOLE2.x, HOLE2.y, 44); label('🏠 Mrowisko', h.x, h.y, 13); }
+  if (dist(player, HOLE2) < 320) { const h = toScreen(HOLE2.x, HOLE2.y, MOUND.top + 30); label('🏠 Mrowisko', h.x, h.y, 13); }
   for (const f of foods) {
     if (dist(f, player) >= 90) continue;
     const p = toScreen(f.x, f.y, surfaceAt(f.x, f.y) + f.type.size * 1.6 + 6);
