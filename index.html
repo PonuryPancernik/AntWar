@@ -1879,6 +1879,13 @@ const ENEMY_TYPES = {
 const ENEMY_NEEDS = { soldier: 'barracks', runner: 'gym', carrier: 'pantry' };
 const ENEMY_UNLOCK = { barracks: 'żołnierzy ⚔️', gym: 'biegaczki 💨', pantry: 'tragarki 💪' };
 const enemyAllowed = role => !ENEMY_NEEDS[role] || has(ENEMY_NEEDS[role]);
+// Na poziomach łatwiejszych niż „Bardzo trudny” wroga kolonia zabiera połowę każdej znalezionej kupki jedzenia
+// (liczoną od tego, ile było w chwili, gdy pierwsza niebieska mrówka ją znalazła, zaokrągloną w górę); resztę zostawia tobie
+function enemyMayTake(f) {
+  if (DIFF().id === 'extreme') return true;
+  f.enemyCap ??= Math.ceil(f.amount / 2); // przy nieparzystej liczbie wrogowie biorą o jeden więcej (1 → 1, 5 → 3)
+  return (f.enemyTaken || 0) < f.enemyCap;
+}
 function pickEnemyRole(T) {
   const r = Math.random(), sol = 0.2 + T * 0.08;
   return r < sol ? 'soldier' : r < sol + 0.2 ? 'runner' : r < sol + 0.35 + T * 0.03 ? 'carrier' : 'worker';
@@ -2075,11 +2082,15 @@ function updateEnemy(e, dt) {
     if (!e.target || !foods.includes(e.target)) {
       e.target = null;
       let d = Infinity;
-      for (const f of foods) { const dd = dist(e, f); if (dd < d) { d = dd; e.target = f; } }
+      for (const f of foods) { if (!enemyMayTake(f)) continue; const dd = dist(e, f); if (dd < d) { d = dd; e.target = f; } }
     }
+    if (e.target && !enemyMayTake(e.target)) e.target = null;
     if (e.target) {
       moveToward(e, e.target, sp, dt);
-      if (dist(e, e.target) < e.target.type.size * 0.6 + 6) { e.carry.push(takePiece(e.target)); e.target = null; }
+      if (dist(e, e.target) < e.target.type.size * 0.6 + 6) {
+        e.target.enemyTaken = (e.target.enemyTaken || 0) + 1;
+        e.carry.push(takePiece(e.target)); e.target = null;
+      }
     } else if (!e.wander || moveToward(e, e.wander, 60, dt)) {
       const a = rand(0, Math.PI * 2), d = rand(40, 200);
       e.wander = inHouseClamp(ENEMY_HOLE.x + Math.cos(a) * d, ENEMY_HOLE.y + Math.sin(a) * d);
