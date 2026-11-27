@@ -329,7 +329,7 @@ let frog = { cd: 0, lick: null, warned: false };
 
 // Mgła na mapie domu i ogrodu: odkrywa ją gracz i zwiadowcy. Jedzenie widać na mapie (i robotnice po nie chodzą)
 // dopiero, gdy ktoś je zobaczy.
-const FOG = { cell: 50, sight: 220, scoutSight: 270, t: 0, dirty: true };
+const FOG = { cell: 50, sight: 220, scoutSight: 270, workerSight: 110, t: 0, dirty: true };
 FOG.w = Math.ceil((WORLD.x1 - WORLD.x0) / FOG.cell); FOG.h = Math.ceil((WORLD.y1 - WORLD.y0) / FOG.cell);
 const fogSeen = new Uint8Array(FOG.w * FOG.h);
 function fogReveal(x, y, R) {
@@ -353,7 +353,11 @@ function updateFog(dt) {
   if (FOG.t > 0) return;
   FOG.t = 0.15;
   const eyes = player.scene === 'salon' ? [[player, FOG.sight]] : [];
-  for (const w of workers) if (w.type === 'scout' && !w.dead && w.scene === 'salon') eyes.push([w, FOG.scoutSight]);
+  for (const w of workers) {
+    if (w.dead || w.scene !== 'salon') continue;
+    if (w.type === 'scout') eyes.push([w, FOG.scoutSight]);
+    else if (antType(w.type).cap > 0) eyes.push([w, FOG.workerSight]); // zbieraczki widzą jedzenie tylko z bliska
+  }
   for (const [e, R] of eyes) {
     fogReveal(e.x, e.y, R);
     for (const f of foods) if (!f.seen && dist(e, f) < R) f.seen = true;
@@ -775,6 +779,14 @@ function pickExit(w) {
 }
 const DRAIN = { worker: 1.1, carrier: 1.1, runner: 1.6, soldier: 1.3, nurse: 0.9, farmer: 1.0, herder: 1.0, scout: 1.5 };
 // Zwiadowca biegnie w nieodkryte miejsca; jeśli wszystko odkryte — w te, w których dawno nikogo nie było
+function pickWanderTarget(w) {
+  for (let n = 0; n < 20; n++) {
+    const far = Math.random() < 0.35;
+    const x = far ? rand(WORLD.x0 + 60, WORLD.x1 - 60) : w.x + rand(-380, 380), y = far ? rand(WORLD.y0 + 60, WORLD.y1 - 60) : w.y + rand(-380, 380);
+    if (walkable('salon', x, y) && !hiddenStrip(x, y)) return { x, y };
+  }
+  return { x: HOLE_SPAWN.x + rand(-150, 150), y: HOLE_SPAWN.y + rand(0, 200) };
+}
 function pickScoutTarget(w) {
   let best = null, bs = Infinity;
   for (let n = 0; n < 50; n++) {
@@ -939,9 +951,14 @@ function stepToward(e, t, speed, dt) {
 // ---------- Sterowanie ----------
 const keys = {};
 let pointer = null;
+// Ruch czytamy po fizycznym klawiszu (e.code): działa tak samo z Shiftem, AltGr i polskim układem.
+// Wcześniej np. A + AltGr dawało przy puszczeniu „ą” zamiast „a” i mrówka szła dalej sama.
+const MOVE_CODES = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right' };
+const move = { up: false, down: false, left: false, right: false };
 window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   keys[k] = true;
+  if (MOVE_CODES[e.code] && !e.ctrlKey && !e.metaKey && !e.altKey) move[MOVE_CODES[e.code]] = true;
   if (k.startsWith('arrow') || k === ' ') e.preventDefault();
   if (k === 'e' && state === 'play' && nearStore()) takeRoyal();
   else if ((k === ' ' || k === 'e') && state === 'play') feedQueen('worker');
@@ -956,16 +973,25 @@ window.addEventListener('keydown', e => {
   else if (k === 'escape' && state === 'pause') closeMenu();
   if (k === 'enter' && (state === 'menu' || state === 'win') && document.activeElement !== startBtn) startBtn.click();
 });
-window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
-window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; pointer = null; });
+window.addEventListener('keyup', e => {
+  keys[e.key.toLowerCase()] = false;
+  if (MOVE_CODES[e.code]) move[MOVE_CODES[e.code]] = false;
+});
+// Gdy okno traci fokus, nie dostaniemy „puszczenia” klawisza ani myszy — zerujemy wszystko, żeby mrówka sama nie szła
+function releaseAll() { for (const k in keys) keys[k] = false; for (const k in move) move[k] = false; pointer = null; }
+window.addEventListener('blur', releaseAll);
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+window.addEventListener('pointerup', () => { pointer = null; });
 canvas.addEventListener('pointerdown', e => {
   const p = screenPos(e), m = miniRect;
   if (state === 'play' && (mapOpen || (m && p.x >= m.x && p.x <= m.x + m.w && p.y >= m.y && p.y <= m.y + m.h))) { toggleMap(); return; }
+  if (e.button !== 0) return;
   pointer = p; canvas.setPointerCapture(e.pointerId);
 });
-canvas.addEventListener('pointermove', e => { if (pointer) pointer = screenPos(e); });
+canvas.addEventListener('pointermove', e => { if (pointer) pointer = (e.buttons & 1) || e.pointerType !== 'mouse' ? screenPos(e) : null; });
 canvas.addEventListener('pointerup', () => { pointer = null; });
 canvas.addEventListener('pointercancel', () => { pointer = null; });
+canvas.addEventListener('lostpointercapture', () => { pointer = null; });
 function screenPos(e) {
   const r = canvas.getBoundingClientRect();
   return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -1296,10 +1322,10 @@ function update(dt) {
   }
 
   let dx = 0, dy = 0;
-  if (keys.arrowleft || keys.a) dx--;
-  if (keys.arrowright || keys.d) dx++;
-  if (keys.arrowup || keys.w) dy--;
-  if (keys.arrowdown || keys.s) dy++;
+  if (move.left) dx--;
+  if (move.right) dx++;
+  if (move.up) dy--;
+  if (move.down) dy++;
   if (dx || dy) [dx, dy] = [(dx + dy) / Math.SQRT2, (dy - dx) / Math.SQRT2];
   if (pointer) {
     const t = screenToWorld(pointer.x, pointer.y);
@@ -1564,9 +1590,9 @@ function updateWorker(w, dt) {
         if (!foods.includes(f) || w.carry.length >= T.cap) w.target = null;
       }
     } else if (!w.carry.length) {
-      if (!w.wander || moveToward(w, w.wander, speed * 0.5, dt)) {
-        w.wander = { x: rand(60, 450), y: rand(750, 1050) };
-      }
+      // Nikt nie zna jedzenia: robotnica sama go szuka — błądzi na chybił trafił (zwiadowca celuje w nieodkryte miejsca)
+      w.wanderT = (w.wanderT ?? 8) - dt;
+      if (!w.wander || w.wanderT <= 0 || moveToward(w, w.wander, speed * 0.7, dt)) { w.wander = pickWanderTarget(w); w.wanderT = 8; }
     }
   }
   vacHitWorker(w);
