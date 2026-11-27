@@ -1029,7 +1029,8 @@ function renderBuild() {
     const done = has(B.id), locked = B.needs && !has(B.needs);
     b.className = 'card' + (done ? ' done' : '');
     const status = done ? '✓ Zbudowane' : locked ? `🔒 potrzebny: ${BUILDINGS.find(o => o.id === B.needs).name}` : `${B.cost} 🍞`;
-    b.innerHTML = `<span class="ico">${B.icon}</span>${B.name}<small>${B.desc}</small><small><b>${status}</b></small>`;
+    const warn = ENEMY_UNLOCK[B.id] && !done ? `<small>⚠️ wrogowie też dostaną ${ENEMY_UNLOCK[B.id]}</small>` : '';
+    b.innerHTML = `<span class="ico">${B.icon}</span>${B.name}<small>${B.desc}</small>${warn}<small><b>${status}</b></small>`;
     b.disabled = done || locked || stock < B.cost;
     b.addEventListener('click', () => build(B));
     list.append(b);
@@ -1106,7 +1107,7 @@ function build(B) {
   closeBuild();
   sparkle('nest', B.room.x, B.room.y, '#d6a06a', 30);
   dust('nest', B.room.x, B.room.y, 25, B.room.r * 0.7, '#8b5e3c');
-  toast(`Zbudowano: ${B.icon} ${B.name}! ${B.desc}. +30 ⭐`);
+  toast(`Zbudowano: ${B.icon} ${B.name}! ${B.desc}. +30 ⭐${ENEMY_UNLOCK[B.id] ? ` ⚠️ Niebieskie mrówki też będą mieć ${ENEMY_UNLOCK[B.id]}!` : ''}`, ENEMY_UNLOCK[B.id] ? 5 : 3.5);
   beep(330, 0.1, 'square', 0.08); setTimeout(() => beep(440, 0.1, 'square', 0.08), 120); setTimeout(() => beep(660, 0.2, 'triangle'), 240);
   addPoints(30);
 }
@@ -1848,11 +1849,16 @@ const ENEMY_TYPES = {
   carrier: { hp: 50, hpT: 8, speed: 80, cap: 3, pal: 'enemyCarrier' },
   soldier: { hp: 60, hpT: 10, speed: 110, cap: 0, pal: 'enemySoldier' },
 };
+// Wrogowie rozwijają się razem z tobą: dany rodzaj niebieskiej mrówki pojawia się dopiero, gdy ty masz odpowiedni budynek
+const ENEMY_NEEDS = { soldier: 'barracks', runner: 'gym', carrier: 'pantry' };
+const ENEMY_UNLOCK = { barracks: 'żołnierzy ⚔️', gym: 'biegaczki 💨', pantry: 'tragarki 💪' };
+const enemyAllowed = role => !ENEMY_NEEDS[role] || has(ENEMY_NEEDS[role]);
 function pickEnemyRole(T) {
   const r = Math.random(), sol = 0.2 + T * 0.08;
   return r < sol ? 'soldier' : r < sol + 0.2 ? 'runner' : r < sol + 0.35 + T * 0.03 ? 'carrier' : 'worker';
 }
 function spawnEnemy(role) {
+  if (!enemyAllowed(role)) role = 'worker';
   enemies.push({
     role, x: ENEMY_HOLE.x + rand(-10, 10), y: ENEMY_HOLE.y + rand(-10, 10), angle: Math.PI, walk: 0,
     carry: [], target: null, wander: null, inside: rand(0, 1.5), cd: 0,
@@ -1898,7 +1904,8 @@ function updateEnemies(dt) {
     raidT -= dt;
     if (raidT <= 0) {
       raidT = D.raidEvery;
-      startRaid(D.raidSize + Math.floor(T / 2));
+      // Najazdy robią żołnierze — bez twoich koszar wrogowie ich nie mają
+      if (enemyAllowed('soldier')) startRaid(D.raidSize + Math.floor(T / 2));
     }
   }
   for (const e of enemies) updateEnemy(e, dt);
@@ -2610,11 +2617,22 @@ renderer3.outputEncoding = THREE.sRGBEncoding;
 renderer3.toneMapping = THREE.ACESFilmicToneMapping;
 renderer3.toneMappingExposure = 1.1;
 renderer3.shadowMap.enabled = true;
-renderer3.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer3.shadowMap.type = THREE.PCFShadowMap; // tańsze niż PCFSoft (mniej próbek na piksel), wygląda prawie tak samo
 camera3 = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 6000);
+// Rozdzielczość 3D dopasowuje się do płynności: gdy klatki są wolne, renderujemy w mniejszej (do 0.75 px na px ekranu)
+const QUALITY = { scale: 1, ema: 16, t: 0, lastDrop: -99 };
+const maxPr = () => Math.min(2, dpr);
 function resize3d() {
-  renderer3.setPixelRatio(Math.min(2, dpr));
+  renderer3.setPixelRatio(Math.max(0.75, maxPr() * QUALITY.scale));
   renderer3.setSize(W, H, false);
+}
+function adaptQuality(frameMs, now) {
+  QUALITY.ema += (Math.min(100, frameMs) - QUALITY.ema) * 0.05;
+  if (now - QUALITY.t < 1500) return;
+  QUALITY.t = now;
+  const pr = renderer3.getPixelRatio();
+  if (QUALITY.ema > 26 && pr > 0.75) { QUALITY.scale = Math.max(0.75 / maxPr(), QUALITY.scale - 0.15); QUALITY.lastDrop = now; resize3d(); }
+  else if (QUALITY.ema < 18.5 && QUALITY.scale < 1 && now - QUALITY.lastDrop > 8000) { QUALITY.scale = Math.min(1, QUALITY.scale + 0.15); resize3d(); }
 }
 resize3d();
 
@@ -3671,8 +3689,9 @@ function buildGrass(S) {
       gl_Position = projectionMatrix * mvPosition;`);
   };
   const CH = 800, chunks = new Map();
-  for (let y = WORLD.y0 + 32; y < WORLD.y1 - 18; y += 12) for (let x = WORLD.x0 + 32; x < WORLD.x1 - 18; x += 12) {
-    const px = x + (r() - 0.5) * 11, py = y + (r() - 0.5) * 11;
+  // Kępki co 15 (było 12): ~35% mniej trawy do narysowania — i tak w większości przykrywa ją śnieg
+  for (let y = WORLD.y0 + 32; y < WORLD.y1 - 18; y += 15) for (let x = WORLD.x0 + 32; x < WORLD.x1 - 18; x += 15) {
+    const px = x + (r() - 0.5) * 14, py = y + (r() - 0.5) * 14;
     if (!grassFree(px, py)) continue;
     const key = Math.floor(px / CH) + ',' + Math.floor(py / CH);
     if (!chunks.has(key)) chunks.set(key, []);
@@ -3715,13 +3734,11 @@ function buildSnow(S) {
   const tex = SNOW.tex = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.UnsignedByteType);
   tex.unpackAlignment = 1; tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
 
-  // Bryła śniegu: 4 pasy wokół domu (wnętrze domu jest bez śniegu)
-  const STEP = 7, geos = [];
-  for (const [x0, z0, x1, z1] of [[WORLD.x0, WORLD.y0, WORLD.x1, 0], [WORLD.x0, HOUSE.h, WORLD.x1, WORLD.y1], [WORLD.x0, 0, 0, HOUSE.h], [HOUSE.w, 0, WORLD.x1, HOUSE.h]]) {
-    const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0, Math.ceil((x1 - x0) / STEP), Math.ceil((z1 - z0) / STEP));
-    g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, 0.2, (z0 + z1) / 2);
-    geos.push(g);
-  }
+  // Bryła śniegu: jedna łata siatki wokół kamery (przesuwana co klatkę o pełne oczka siatki, więc nic nie „pływa”).
+  // Wysokość i ślady bierze z tekstury w układzie świata; w domu i stawie tekstura = 0, więc tam śnieg znika.
+  const STEP = SNOW.step = 6, SIZE = SNOW.size = 1800;
+  const g = new THREE.PlaneGeometry(SIZE, SIZE, SIZE / STEP, SIZE / STEP);
+  g.rotateX(-Math.PI / 2); g.translate(0, 0.2, 0);
   const u = {
     uSnow: { value: tex }, uRect: { value: new THREE.Vector4(WORLD.x0, WORLD.y0, w * C, h * C) },
     uDepth: { value: SNOW.depth }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uCell: { value: C },
@@ -3732,8 +3749,9 @@ function buildSnow(S) {
     const head = 'uniform sampler2D uSnow;\nuniform vec4 uRect;\nuniform float uDepth;\nuniform vec2 uTexel;\nuniform float uCell;\nvarying vec2 vSW;\n';
     sh.vertexShader = head + sh.vertexShader.replace('#include <begin_vertex>', `
       vec3 transformed = vec3(position);
-      vSW = position.xz;
-      transformed.y += texture2D(uSnow, (position.xz - uRect.xy) / uRect.zw).r * uDepth;`);
+      vec2 sw = (modelMatrix * vec4(position, 1.0)).xz;
+      vSW = sw;
+      transformed.y += texture2D(uSnow, (sw - uRect.xy) / uRect.zw).r * uDepth;`);
     sh.fragmentShader = head + sh.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec2 suv = (vSW - uRect.xy) / uRect.zw;
@@ -3751,11 +3769,15 @@ function buildSnow(S) {
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
         }`);
   };
-  for (const g of geos) {
-    const m = new THREE.Mesh(g, mat);
-    m.receiveShadow = true;
-    S.add(m);
-  }
+  const m = SNOW.mesh = new THREE.Mesh(g, mat);
+  m.receiveShadow = true; m.frustumCulled = false;
+  S.add(m);
+}
+function placeSnowPatch() {
+  if (!SNOW.mesh) return;
+  const st = SNOW.step;
+  // Łata leży w środku widoku; kamera patrzy z ukosa, więc środek widoku na ziemi to camTarget
+  SNOW.mesh.position.set(Math.round(camTarget.x / st) * st, 0, Math.round(camTarget.z / st) * st);
 }
 function snowStamp(x, y, R) {
   const C = SNOW.cell, w = SNOW.w, data = SNOW.data, base = SNOW.base;
@@ -3970,8 +3992,15 @@ function updateYard(t, dt) {
     }
     u.uPush.value.forEach((v, i) => { const q = ps[i]; if (q && (q[0] !== player || player.scene === 'salon')) v.set(q[0].x, q[0].y, q[1]); else v.set(-9999, -9999, 1); });
   }
-  fx.flowers.forEach((f, i) => { f.rotation.z = Math.sin(t * 1.3 + i * 1.7) * 0.07; f.rotation.x = Math.cos(t * 1.1 + i) * 0.04; });
-  fx.crowns.forEach((c, i) => { c.rotation.z = Math.sin(t * 0.6 + i) * 0.012; c.rotation.x = Math.cos(t * 0.5 + i * 2) * 0.01; });
+  // Kołysanie liczymy tylko w pobliżu kamery; dalekie obiekty stoją zamrożone (oszczędza tysiące przeliczeń macierzy)
+  const sway = (o, i, R, fn) => {
+    if (!o.userData.wp) { o.userData.wp = o.getWorldPosition(new THREE.Vector3()); o.traverse(c => { if (c !== o) c.matrixAutoUpdate = false; }); }
+    const p = o.userData.wp, near = Math.abs(p.x - camTarget.x) + Math.abs(p.z - camTarget.z) < R;
+    o.matrixWorldAutoUpdate = near;
+    if (near) fn(o, i);
+  };
+  fx.flowers.forEach((f, i) => sway(f, i, 1000, f => { f.rotation.z = Math.sin(t * 1.3 + i * 1.7) * 0.07; f.rotation.x = Math.cos(t * 1.1 + i) * 0.04; }));
+  fx.crowns.forEach((c, i) => sway(c, i, 1400, c => { c.rotation.z = Math.sin(t * 0.6 + i) * 0.012; c.rotation.x = Math.cos(t * 0.5 + i * 2) * 0.01; }));
   fx.birds.forEach((b, i) => {
     b.rotation.z = -Math.pow(Math.max(0, Math.sin(t * 2.2 + i * 2)), 6) * 0.7;
     b.position.y = b.userData.y + (Math.sin(t * 0.7 + i * 3) > 0.75 ? Math.abs(Math.sin(t * 9 + i)) * 4 : 0);
@@ -4547,6 +4576,8 @@ function buildNest() {
     const flag = mesh(BOX, std('#ef4444', 0.6), x + 6, 51, y + 5, 11, 6, 0.6, nestStatic);
     flag.rotation.y = 0.2;
   }
+  nestStatic.updateMatrixWorld(true);
+  nestStatic.traverse(o => { o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; });
   nestBg = true;
 }
 function buildNestDynamic() {
@@ -4632,6 +4663,33 @@ function buildShelves() {
 
 buildSalon();
 buildNestDynamic();
+
+// ---------- Optymalizacja: zamrożenie nieruchomych obiektów ----------
+// Scena ma tysiące meshy (meble, płot, kamienie...). Three.js domyślnie co klatkę przelicza macierze wszystkich,
+// co kosztowało ~15 ms. Nieruchome obiekty liczymy raz i wyłączamy im aktualizację; animowane (i ich rodzice) zostają.
+function freezeStatic(root, dynamic) {
+  const keep = new Set();
+  for (const o of dynamic) {
+    if (!o) continue;
+    o.traverse(c => keep.add(c));
+    for (let p = o.parent; p; p = p.parent) keep.add(p);
+  }
+  root.updateMatrixWorld(true);
+  root.traverse(o => {
+    if (o === root || keep.has(o)) return;
+    o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false;
+  });
+}
+{
+  const Y = yardFx || {};
+  freezeStatic(salonScene, [
+    wallG.N, wallG.W, salonSun, salonSun.target, vacMesh, plantLeaves, marker,
+    bathFx?.stream, ...(bathFx?.drops || []), ...(bathFx?.ripples || []), bathFx?.foam, toiletFx?.swirl, toiletFx?.water,
+    Y.frog, Y.tongue, Y.tongueTip, Y.ball, SNOW.mesh, ...(Y.flowers || []), ...(Y.birds || []), ...(Y.crowns || []), ...(Y.ripples || []),
+    ...(Y.butterflies || []).map(b => b.g),
+  ]);
+  freezeStatic(nestScene, [queenMesh, ...eggMeshes, nestSun, nestSun.target, torch, marker, nestStatic]);
+}
 
 // ---------- Synchronizacja obiektów ----------
 const meshes = new Map();
@@ -4955,6 +5013,7 @@ function draw(t) {
     if (frameNo - m.userData.seen > 600) meshes.delete(k);
   }
   updateCamera3(dt, sc !== lastScene); lastScene = sc;
+  if (sc === 'salon') placeSnowPatch();
   renderer3.render(S, camera3);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
@@ -5074,6 +5133,7 @@ startBtn.addEventListener('click', () => {
 let last = performance.now();
 function loop(now) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
+  if (!document.hidden) adaptQuality(now - last, now);
   last = now;
   if (state === 'play') update(dt);
   if (state === 'play' && now - lastSave > 8000) { lastSave = now; saveGame(); }
