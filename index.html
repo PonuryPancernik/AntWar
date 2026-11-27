@@ -723,6 +723,7 @@ const allMaxed = () => speedLv >= SPEED_MAX && carryLv >= CARRY_MAX && hpLv >= H
 function hurtPlayer(n, msg) {
   if (player.safe > 0) return false;
   player.hitAt = time;
+  camShake(0.28);
   player.hp -= n; player.safe = 1;
   floatText(player.scene, player.x, player.y - 20, `-${n} ❤️`, '#f87171');
   beep(160, 0.25, 'sawtooth', 0.12);
@@ -1378,12 +1379,18 @@ function update(dt) {
   player.safe = Math.max(0, player.safe - dt);
   pickCd = Math.max(0, pickCd - dt);
 
+  // Blokada przejść: przejście, którym właśnie wyszedłeś, nie działa, dopóki nie puścisz klawiszy ruchu
+  // albo nie odejdziesz dalej (inaczej trzymając np. A mrówka od razu wchodziła z powrotem)
+  const PL = player.portalLock;
+  if (PL && (player.scene !== PL.scene || player.idleT > 0.1 || dist(player, PL) > 130)) player.portalLock = null;
+  const locked = id => player.portalLock && player.portalLock.id === id;
+  const portal = (scene, spawn, angle, backId) => {
+    player.scene = scene; Object.assign(player, spawn); player.angle = angle;
+    player.portalLock = { id: backId, scene, x: spawn.x, y: spawn.y };
+  };
   if (player.scene === 'salon') {
-    if (dist(player, HOLE) < 22) {
-      player.scene = 'nest'; Object.assign(player, EXIT_SPAWN); player.angle = Math.PI / 2;
-    } else if (dist(player, HOLE2) < 22) {
-      player.scene = 'nest'; Object.assign(player, EXIT2_SPAWN); player.angle = 0;
-    }
+    if (dist(player, HOLE) < 22 && !locked('hole')) portal('nest', EXIT_SPAWN, Math.PI / 2, 'exit');
+    else if (dist(player, HOLE2) < 22 && !locked('hole2')) portal('nest', EXIT2_SPAWN, 0, 'exit2');
     if (player.carry.length < capacity() && pickCd <= 0) {
       const f = foods.find(f => dist(f, player) < f.type.size * 0.6 + 8);
       if (f) {
@@ -1409,11 +1416,8 @@ function update(dt) {
     }
     player.biteCd = Math.max(0, player.biteCd - dt);
   } else {
-    if (player.y < 42) {
-      player.scene = 'salon'; Object.assign(player, HOLE_SPAWN); player.angle = -Math.PI / 4;
-    } else if (player.x < 36 && Math.abs(player.y - N.exit2.y) < 70) {
-      player.scene = 'salon'; Object.assign(player, HOLE2_SPAWN); player.angle = -Math.PI / 4;
-    }
+    if (player.y < 42 && !locked('exit')) portal('salon', HOLE_SPAWN, -Math.PI / 4, 'hole');
+    else if (player.x < 36 && Math.abs(player.y - N.exit2.y) < 70 && !locked('exit2')) portal('salon', HOLE2_SPAWN, -Math.PI / 4, 'hole2');
     if (player.carry.length && dist(player, N.store) < 105 && stock >= maxStock()) {
       player.fullCd = (player.fullCd || 0) - dt;
       if (player.fullCd <= 0) { player.fullCd = 1.5; floatText('nest', player.x, player.y - 24, 'Pełno! 📦', '#f87171'); }
@@ -1798,7 +1802,8 @@ function updateSoldier(w, dt, T) {
       w.cd = 10;
       sparkle('salon', w.x, w.y, '#f87171', 18);
       floatText('salon', vac.x, vac.y - 20, `-${soldierBite()} ❤️`);
-      w.atkAt = time;
+      w.atkAt = time; w.angle = Math.atan2(vac.y - w.y, vac.x - w.x);
+      biteFx('salon', w, vac, '#fca5a5');
       damageVacuum(soldierBite());
       if (vac.stun <= 0) toast(`Żołnierz ugryzł odkurzacz! ⚔️ Zostało mu ${Math.ceil(vac.hp)} ❤️`, 2.5);
       beep(300, 0.08, 'square', 0.1); setTimeout(() => beep(180, 0.2, 'square', 0.1), 90);
@@ -1819,6 +1824,7 @@ function updateSoldier(w, dt, T) {
         sparkle('salon', foe.x, foe.y, '#60a5fa', 5);
         beep(520, 0.05, 'square', 0.06);
         w.atkAt = time; w.angle = Math.atan2(foe.y - w.y, foe.x - w.x);
+        biteFx('salon', w, foe, '#fca5a5');
         dust('salon', (w.x + foe.x) / 2, (w.y + foe.y) / 2, 3, 6, '#d6c3a5');
         hurtEnemy(foe, soldierBite(), true);
       }
@@ -1954,7 +1960,8 @@ function startRaid(n) {
   beep(220, 0.25, 'sawtooth', 0.1); setTimeout(() => beep(196, 0.35, 'sawtooth', 0.1), 250);
 }
 function enemyBite(e, prey) {
-  e.cd = 1; e.atkAt = time;
+  e.cd = 1; e.atkAt = time; e.angle = Math.atan2(prey.y - e.y, prey.x - e.x);
+  biteFx('salon', e, prey, '#93c5fd');
   dust('salon', (e.x + prey.x) / 2, (e.y + prey.y) / 2, 3, 6, '#d6c3a5');
   sparkle('salon', e.x, e.y, '#93c5fd', 6);
   const dmg = Math.round((prey === player ? 20 + tier() * 5 : 10 + tier() * 3) * DIFF().dmg);
@@ -2017,6 +2024,7 @@ function updateEnemy(e, dt) {
     }
     sparkle('salon', e.x, e.y, '#fde047', 5);
     player.atkAt = time; player.angle = Math.atan2(e.y - player.y, e.x - player.x);
+    biteFx('salon', player, e, '#fde047'); camShake(0.12);
     hurtEnemy(e, 15, true);
     if (e.dead) return;
   }
@@ -2890,9 +2898,12 @@ function makeAnt(pal, s, opts = {}) {
   mesh(SPH, M.body, hx, 5, 0, 3.3 * hs, 2.9 * hs, 3.1 * hs, g);
   for (const side of [-1, 1]) {
     mesh(SPH_LO, M.eye, hx + 0.8 * hs, 5.8, side * 2.3 * hs, 1, 0.9, 0.8, g);
-    const mx = hx + 2.8 * hs;
-    stick(g, M.dark, V(mx, 4.3, side * 1.4 * hs), V(mx + 1.6 * jw, 4.1, side * 1.2 * hs), 0.45 * Math.sqrt(jw));
-    stick(g, M.dark, V(mx + 1.6 * jw, 4.1, side * 1.2 * hs), V(mx + 1.3 * jw, 4, side * 0.2), 0.4 * Math.sqrt(jw));
+    // Żuwaczka w osobnym zawiasie, żeby mogła się otwierać i zatrzaskiwać w walce
+    const mx = hx + 2.8 * hs, jaw = new THREE.Group();
+    jaw.position.set(mx, 4.3, side * 1.4 * hs); g.add(jaw);
+    stick(jaw, M.dark, V(0, 0, 0), V(1.6 * jw, -0.2, side * -0.2 * hs), 0.45 * Math.sqrt(jw));
+    stick(jaw, M.dark, V(1.6 * jw, -0.2, side * -0.2 * hs), V(1.3 * jw, -0.3, side * (0.2 - 1.4 * hs)), 0.4 * Math.sqrt(jw));
+    (g.userData.jaws ??= []).push({ g: jaw, side });
     const ant = new THREE.Group(); ant.position.set(hx + 1.5, 6.5, side * 1.2 * hs); g.add(ant);
     stick(ant, M.dark, V(0, 0, 0), V(2.5, 3, side * 2.2 * hs), 0.32);
     stick(ant, M.dark, V(2.5, 3, side * 2.2 * hs), V(7, 1.7, side * 1.2 * hs), 0.28);
@@ -2932,7 +2943,7 @@ function makeAnt(pal, s, opts = {}) {
     g.add(hat);
   }
   const carry = new THREE.Group(); carry.position.set(hx + 6.5 + (jw - 1) * 1.5, 5, 0); g.add(carry);
-  g.userData = { legs, carry, carryKey: '', gaster, antennae, amp: 0, lastWalk: 0, seed: Math.random() * 10 };
+  g.userData = { legs, carry, carryKey: '', gaster, antennae, jaws: g.userData.jaws || [], amp: 0, lastWalk: 0, seed: Math.random() * 10 };
   g.scale.setScalar(s * 1.2 * ANT_SCALE);
   return g;
 }
@@ -2973,20 +2984,41 @@ function animCarry(m, ph, a) {
   });
   if (n > 1) m.rotation.z += 0.03 * Math.min(n, 5);
 }
+// Animacja walki: przy ataku mrówka staje dęba z rozwartymi żuwaczkami, rzuca się do przodu i zatrzaskuje je;
+// trafiona drga, przysiada i lekko odskakuje. Żuwaczki w spoczynku delikatnie „mielą”.
+const ATK_T = 0.42, HIT_T = 0.32;
 function combatAnim(m, e) {
+  const ud = m.userData, s = m.scale.x;
   m.rotation.z = 0;
   const ta = e.atkAt !== undefined ? time - e.atkAt : 9, th = e.hitAt !== undefined ? time - e.hitAt : 9;
-  if (ta < 0.32) {
-    const k = Math.sin(ta / 0.32 * Math.PI), fx = Math.cos(e.angle), fy = Math.sin(e.angle), s = m.scale.x;
-    m.position.x += fx * k * 4 * s; m.position.z += fy * k * 4 * s;
-    m.rotation.z = -0.28 * k;
-    m.position.y += k * 0.8 * s;
+  const fx = Math.cos(e.angle), fy = Math.sin(e.angle);
+  let jawOpen = 0.08 + Math.sin(time * 5 + ud.seed) * 0.04, rear = 0;
+  if (ta < ATK_T) {
+    const u = ta / ATK_T;
+    let lunge, tilt;
+    if (u < 0.4) { const k = smooth(u / 0.4); tilt = 0.42 * k; lunge = -2 * k; jawOpen = 0.08 + 0.62 * k; rear = k; }
+    else if (u < 0.62) { const k = smooth((u - 0.4) / 0.22); tilt = 0.42 - 0.72 * k; lunge = -2 + 9 * k; jawOpen = 0.7 * (1 - k) - 0.12 * k; rear = 1 - k; }
+    else { const k = smooth((u - 0.62) / 0.38); tilt = -0.3 * (1 - k); lunge = 7 * (1 - k); jawOpen = -0.12 * (1 - k) + 0.08 * k; }
+    m.rotation.z = tilt;
+    m.position.x += fx * lunge * s; m.position.z += fy * lunge * s;
+    m.position.y += Math.max(0, tilt) * 3 * s;
+    for (const A of ud.antennae) A.g.rotation.z -= 0.35 * (rear || 0.6);
+    // Przednie nogi idą w górę, gdy mrówka staje dęba
+    for (let i = 0; i < 2 && i < ud.legs.length; i++) ud.legs[i].pivot.rotation.x += -ud.legs[i].side * 0.7 * rear;
   }
-  if (th < 0.3) {
-    const k = 1 - th / 0.3;
-    m.position.x += Math.sin(th * 90) * 1.2 * k; m.position.z += Math.cos(th * 80) * 1.2 * k;
-    m.rotation.x = Math.sin(th * 70) * 0.18 * k;
+  for (const J of ud.jaws || []) J.g.rotation.y = -J.side * jawOpen;
+  if (th < HIT_T) {
+    const k = 1 - th / HIT_T;
+    m.position.x += Math.sin(th * 90) * 1.4 * k - fx * 3 * k * s; m.position.z += Math.cos(th * 80) * 1.4 * k - fy * 3 * k * s;
+    m.rotation.x = Math.sin(th * 70) * 0.22 * k;
+    ud.gaster.scale.y *= 1 - 0.18 * k;
   } else m.rotation.x = 0;
+}
+// Efekt uderzenia: rozbłysk, pierścień i rysy „ugryzienia” w miejscu kontaktu
+function biteFx(scene, a, b, color = '#ffffff') {
+  const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, ang = Math.atan2(b.y - a.y, b.x - a.x);
+  fx.push({ kind: 'bite', scene, x, y, vx: 0, vy: 0, life: 0.35, max: 0.35, size: 10, ang, color });
+  sparkle(scene, x, y, color, 4);
 }
 function placeAnt(m, e, elev) {
   const ud = m.userData, moving = e.walk !== ud.lastWalk || e.climbing;
@@ -3773,7 +3805,7 @@ function buildSnow(S) {
 
   // Bryła śniegu: jedna łata siatki wokół kamery (przesuwana co klatkę o pełne oczka siatki, więc nic nie „pływa”).
   // Wysokość i ślady bierze z tekstury w układzie świata; w domu i stawie tekstura = 0, więc tam śnieg znika.
-  const STEP = SNOW.step = 6, SIZE = SNOW.size = 1800;
+  const STEP = SNOW.step = 8, SIZE = SNOW.size = 2400;
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SIZE / STEP, SIZE / STEP);
   g.rotateX(-Math.PI / 2); g.translate(0, 0.2, 0);
   const u = {
@@ -4826,7 +4858,10 @@ function updateNest3d(t, dt) {
 // ---------- Kamera ----------
 const camTarget = new THREE.Vector3();
 let lastScene = null;
-const zoom = () => scale * 1.45;
+const zoom = () => scale * 1.2; // było 1.45 — kamera lekko oddalona
+// Krótkie potrząśnięcie kamery przy walce gracza
+let shakeT = 0, shakeMax = 0;
+function camShake(sec) { shakeT = Math.max(shakeT, sec); shakeMax = Math.max(shakeT, 0.01); }
 function updateCamera3(dt, snap) {
   const py = player.elev || 0;
   if (snap) camTarget.set(player.x, py, player.y);
@@ -4839,6 +4874,11 @@ function updateCamera3(dt, snap) {
   camera3.updateProjectionMatrix();
   camera3.position.set(camTarget.x + 1200, camTarget.y + 1200, camTarget.z + 1200);
   camera3.lookAt(camTarget);
+  if (shakeT > 0) {
+    shakeT = Math.max(0, shakeT - dt);
+    const k = shakeT / shakeMax * 3.2 / zoom();
+    camera3.position.x += (Math.random() - 0.5) * k * 2; camera3.position.z += (Math.random() - 0.5) * k * 2;
+  }
   const sun = player.scene === 'salon' ? salonSun : nestSun;
   sun.position.set(camTarget.x + 350, camTarget.y + 800, camTarget.z + 150);
   sun.target.position.copy(camTarget);
@@ -4970,6 +5010,19 @@ function drawFx(scene) {
     } else if (p.kind === 'spark') {
       ctx.globalAlpha = Math.min(1, k * 1.5);
       ctx.fillStyle = p.color; star4(s.x, s.y, p.size * (0.5 + k) * z);
+    } else if (p.kind === 'bite') {
+      // Rozbłysk + pierścień + dwie rysy (ślad żuwaczek) w poprzek kierunku ataku
+      const u = 1 - k, R = p.size * z * (0.6 + u * 1.4);
+      ctx.globalAlpha = 0.9 * k;
+      ctx.fillStyle = '#ffffff'; star4(s.x, s.y, p.size * z * 0.9 * (1 - u * 0.6));
+      ctx.strokeStyle = p.color; ctx.lineWidth = 2.5 * k + 0.5;
+      ctx.beginPath(); ctx.ellipse(s.x, s.y, R, R * 0.6, 0, 0, Math.PI * 2); ctx.stroke();
+      const a = p.ang - Math.PI / 4, ca = Math.cos(a), sa = Math.sin(a), L = p.size * z * 1.1;
+      ctx.strokeStyle = '#fff7ed'; ctx.lineWidth = 2.2 * k + 0.4; ctx.lineCap = 'round';
+      for (const off of [-0.45, 0.45]) {
+        const ox = -sa * off * L, oy = ca * off * L * 0.6;
+        ctx.beginPath(); ctx.moveTo(s.x + ox - ca * L, s.y + oy - sa * L * 0.6); ctx.lineTo(s.x + ox + ca * L, s.y + oy + sa * L * 0.6); ctx.stroke();
+      }
     } else {
       ctx.globalAlpha = Math.min(1, k * 2);
       ctx.font = '900 18px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
