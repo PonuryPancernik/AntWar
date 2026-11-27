@@ -33,8 +33,20 @@
     background: rgba(28, 18, 9, 0.85); border: 1px solid rgba(248, 113, 113, 0.4); border-radius: 999px;
     overflow: hidden; pointer-events: none;
   }
+  #stam {
+    position: absolute; top: 87px; left: 12px; width: 200px; height: 6px; opacity: 0; transition: opacity 0.3s;
+    background: rgba(28, 18, 9, 0.85); border-radius: 999px; overflow: hidden; pointer-events: none;
+  }
+  #stam.show { opacity: 1; }
+  #stamfill { height: 100%; width: 100%; background: linear-gradient(90deg, #16a34a, #86efac); }
+  #stam.winded #stamfill { background: linear-gradient(90deg, #a16207, #fbbf24); }
+  #sneak {
+    position: absolute; top: 64px; left: 220px; padding: 2px 10px; font-size: 12px; font-weight: 800; display: none;
+    background: rgba(30, 27, 75, 0.85); border: 1px solid rgba(165, 180, 252, 0.5); border-radius: 999px; color: #c7d2fe; pointer-events: none;
+  }
+  #sneak.show { display: block; }
   #nestbar {
-    position: absolute; top: 88px; left: 12px; width: 200px; height: 16px; display: none;
+    position: absolute; top: 97px; left: 12px; width: 200px; height: 16px; display: none;
     background: rgba(28, 18, 9, 0.85); border: 1px solid rgba(217, 119, 6, 0.5); border-radius: 999px;
     overflow: hidden; pointer-events: none;
   }
@@ -194,6 +206,8 @@
   <div id="place" class="pill"></div>
   <div id="xp"><div id="xpbar"></div></div>
   <div id="hp"><div id="hpfill"></div><span id="hptext"></span></div>
+  <div id="stam"><div id="stamfill"></div></div>
+  <div id="sneak">🤫 Skradasz się — wrogowie cię nie widzą</div>
   <div id="nestbar"><div id="nestfill"></div><span id="nesttext" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;text-shadow:0 1px 2px #000"></span></div>
   <div id="toast"></div>
   <div id="upgrade">
@@ -203,6 +217,7 @@
       <button id="upSpeed"></button>
       <button id="upCarry"></button>
       <button id="upHp"></button>
+      <button id="upDmg"></button>
     </div>
   </div>
   <button id="menuBtn" title="Menu (Esc)">☰</button>
@@ -231,6 +246,9 @@
       <b>1–8</b> przy królowej — wybierz rodzaj mrówki<br>
       <b>B</b> — rozbudowa mrowiska 🏗️<br>
       <b>Q</b> — zadania za nagrody 📜<br>
+      <b>Shift</b> — sprint (zużywa staminę) 💨<br>
+      <b>Ctrl</b> (trzymaj) albo <b>C</b> (włącz/wyłącz) — skradanie: wrogowie i pies cię nie widzą 🤫<br>
+      <b>M</b> — duża mapa 🗺️<br>
       <b>Esc</b> — menu i pauza<br>
       <b>Cel:</b> zbierz 20 mrówek w kolonii! 🐜<br>
       💾 Gra zapisuje się sama co kilka sekund
@@ -299,6 +317,7 @@ function spawnStartEnemies() {
   for (let i = 0; i < DIFF().start; i++) spawnEnemy(roles[i % roles.length]);
 }
 const NEST_MAX = 200;
+const nestMax = () => NEST_MAX + (has('tower') ? 100 : 0); // Wartownia: +100 życia gniazda
 let nestHp = NEST_MAX, raidT = 0, nestWarned = false;
 let muted = false;
 try { muted = localStorage.getItem('mrowiskoMuted') === '1'; } catch {}
@@ -322,7 +341,12 @@ const WORLD = { x0: -700, y0: -600, x1: 3900, y1: 2600 };
 const TREE = { x: 3480, y: 190, r: 34, s: 1, apples: true }, POND = { x: 3690, y: 1690, r: 118 }, BALL = { x: 3700, y: 330, r: 30, vx: 0, vy: 0 };
 const TREES = [TREE, { x: -520, y: 1500, r: 36, s: 1.1 }, { x: 1300, y: -430, r: 34, s: 1 }, { x: 2500, y: -400, r: 30, s: 0.9 }, { x: -480, y: 2380, r: 30, s: 0.9 }];
 const BUSHES = [{ x: 700, y: -500, r: 44 }, { x: 2100, y: -270, r: 44, berry: true }, { x: -600, y: 250, r: 44 }, { x: 3300, y: 2480, r: 42 }, { x: 1100, y: 2500, r: 42 }, { x: -150, y: -480, r: 44 }];
-const OBST = [POND, ...TREES, ...BUSHES];
+// Buda z psem na południu ogrodu (otwór na wschód); pies śpi przed wejściem
+const KENNEL = { x: 2400, y: 2300, r: 100 };
+const DOG_BED = { x: KENNEL.x + 225, y: KENNEL.y + 10 }, DOG_REST_A = 0;
+const DOG = { wake: 250, speed: 225, give: 1050, catchR: 34, mouth: 150 };
+let dog = { x: DOG_BED.x, y: DOG_BED.y, a: DOG_REST_A, mode: 'sleep', t: 0, cd: 0, barkT: 0, walk: 0, stand: 0, jaw: 0 };
+const OBST = [POND, ...TREES, ...BUSHES, KENNEL];
 // Żaba na liściu w stawie: łapie językiem jedzenie niesione przez gracza
 const FROG = { x: POND.x + 55, y: POND.y + 40 }, FROG_REACH = 130, LICK_T = 0.7;
 let frog = { cd: 0, lick: null, warned: false };
@@ -573,7 +597,7 @@ const BUILDINGS = [
   { id: 'gym', name: 'Sala treningowa', icon: '🏋️', cost: 35, desc: 'Wszystkie mrówki biegają o 20% szybciej', room: { x: 720, y: 140, r: 70 }, from: 'junction' },
   { id: 'throne', name: 'Tron królowej', icon: '👑', cost: 40, desc: 'Każda mrówka kosztuje 3 🍞 mniej', room: { x: 960, y: 500, r: 70 }, from: 'queen' },
   { id: 'armory', name: 'Zbrojownia', icon: '🛡️', cost: 35, desc: 'Żołnierze gryzą mocniej i mają +40 ❤️', room: { x: 300, y: 860, r: 70 }, from: 'barracks', needs: 'barracks' },
-  { id: 'tower', name: 'Wartownia', icon: '🗼', cost: 30, desc: 'Większa bezpieczna strefa przy wejściu', room: { x: 105, y: 870, r: 65 }, from: 'barracks', needs: 'barracks' },
+  { id: 'tower', name: 'Wartownia', icon: '🗼', cost: 30, desc: 'Większa bezpieczna strefa przy wejściu i +100 ❤️ gniazda', room: { x: 105, y: 870, r: 65 }, from: 'barracks', needs: 'barracks' },
 ];
 let built = new Set(), digAt = {};
 const has = id => built.has(id);
@@ -638,7 +662,7 @@ function reset() {
   CHAMBERS.length = BASE_CHAMBERS; TUNNELS.length = BASE_TUNNELS;
   nestBg = null;
   player = { x: N.store.x + 40, y: N.store.y, angle: -Math.PI / 2, walk: 0, scene: 'nest', carry: [], safe: 0, hp: 100, biteCd: 0 };
-  hpLv = 0;
+  hpLv = 0; dmgLv = 0;
   score = 0; level = 1; xp = 0; perks = 0; speedLv = 0; carryLv = 0; pickCd = 0;
   workers = []; foods = []; eggs = []; fx = []; enemies = [];
   enemy = { alive: true, hp: 100, stock: 0, respawn: 0, seen: false };
@@ -648,6 +672,7 @@ function reset() {
   stock = START_FOOD; spawnTimer = 0; eatTimer = eatEvery(); won = false; time = 0;
   Object.assign(BALL, { x: 3700, y: 330, vx: 0, vy: 0 });
   frog = { cd: 0, lick: null, warned: false };
+  dog = { x: DOG_BED.x, y: DOG_BED.y, a: DOG_REST_A, mode: 'sleep', t: 0, cd: 0, barkT: 0, walk: 0, stand: 0, jaw: 0 };
   resetFog();
   vac = { x: 1200, y: 950, r: 42, a: Math.PI, turn: 3, mode: 'roam', cool: 0, chaseT: 0, alert: 0, stun: 0, hp: 90, gaveUp: false, bat: 100 };
   for (let i = 0; i < 5; i++) spawnFood();
@@ -715,10 +740,12 @@ function deposit(type) {
   stock = Math.min(maxStock(), stock + type.v);
 }
 
-const SPEED_MAX = 5, CARRY_MAX = 4, HP_MAX_LV = 5;
+const SPEED_MAX = 5, CARRY_MAX = 4, HP_MAX_LV = 5, DMG_MAX_LV = 5;
 const playerMaxHp = () => 100 + hpLv * 25;
+let dmgLv = 0;
+const playerBite = (lv = dmgLv) => 15 + lv * 7; // obrażenia ugryzienia gracza: 15 → 50 na maksymalnym poziomie
 const maxHpOf = e => e === player ? playerMaxHp() : e.role ? ENEMY_TYPES[e.role].hp + tier() * ENEMY_TYPES[e.role].hpT : antType(e.type).hp + (e.type === 'soldier' && has('armory') ? 40 : 0);
-const allMaxed = () => speedLv >= SPEED_MAX && carryLv >= CARRY_MAX && hpLv >= HP_MAX_LV;
+const allMaxed = () => speedLv >= SPEED_MAX && carryLv >= CARRY_MAX && hpLv >= HP_MAX_LV && dmgLv >= DMG_MAX_LV;
 
 function hurtPlayer(n, msg) {
   if (player.safe > 0) return false;
@@ -869,23 +896,28 @@ function showUpgrade() {
   sp.innerHTML = `⚡ Szybkość <small>${speedLv >= SPEED_MAX ? 'maksymalna!' : `poziom ${speedLv} → ${speedLv + 1}`}</small>`;
   ca.innerHTML = `🎒 Udźwig <small>${carryLv >= CARRY_MAX ? 'maksymalny!' : `niesiesz ${capacity()} → ${capacity() + 1} jedzenia`}</small>`;
   sp.disabled = speedLv >= SPEED_MAX; ca.disabled = carryLv >= CARRY_MAX;
+  const db = $('upDmg');
+  db.innerHTML = `⚔️ Siła ugryzienia <small>${dmgLv >= DMG_MAX_LV ? 'maksymalna!' : `${playerBite()} → ${playerBite(dmgLv + 1)} obrażeń`}</small>`;
+  db.disabled = dmgLv >= DMG_MAX_LV;
   $('upgrade').classList.add('show');
 }
 
 function pickUpgrade(kind) {
   if (kind === 'speed') speedLv++;
   else if (kind === 'carry') carryLv++;
+  else if (kind === 'dmg') dmgLv++;
   else { hpLv++; player.hp = playerMaxHp(); }
   perks--;
   $('upgrade').classList.remove('show');
   document.activeElement?.blur();
-  toast(kind === 'speed' ? 'Jesteś szybszy! ⚡' : kind === 'carry' ? `Teraz uniesiesz ${capacity()} jedzenia naraz! 🎒` : `Masz teraz ${playerMaxHp()} życia! ❤️`);
+  toast(kind === 'speed' ? 'Jesteś szybszy! ⚡' : kind === 'carry' ? `Teraz uniesiesz ${capacity()} jedzenia naraz! 🎒` : kind === 'dmg' ? `Gryziesz teraz za ${playerBite()} obrażeń! ⚔️` : `Masz teraz ${playerMaxHp()} życia! ❤️`);
   if (perks > 0 && !allMaxed()) showUpgrade();
   else { perks = 0; if (state === 'upgrade') state = 'play'; }
 }
 $('upSpeed').addEventListener('click', () => pickUpgrade('speed'));
 $('upCarry').addEventListener('click', () => pickUpgrade('carry'));
 $('upHp').addEventListener('click', () => pickUpgrade('hp'));
+$('upDmg').addEventListener('click', () => pickUpgrade('dmg'));
 
 function walkable(scene, x, y) {
   if (scene === 'salon') {
@@ -956,10 +988,18 @@ let pointer = null;
 // Wcześniej np. A + AltGr dawało przy puszczeniu „ą” zamiast „a” i mrówka szła dalej sama.
 const MOVE_CODES = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right' };
 const move = { up: false, down: false, left: false, right: false };
+// Ctrl (trzymany) albo C (przełącznik) — skradanie; Shift — sprint (zużywa staminę)
+const mods = { sneak: false, sneakToggle: false, sprint: false };
+const sneaking = () => (mods.sneak || mods.sneakToggle) && !player?.dogDeath && !player?.flush;
 window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   keys[k] = true;
-  if (MOVE_CODES[e.code] && !e.ctrlKey && !e.metaKey && !e.altKey) move[MOVE_CODES[e.code]] = true;
+  if (e.code === 'ControlLeft' || e.code === 'ControlRight') mods.sneak = true;
+  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') mods.sprint = true;
+  if (e.code === 'KeyC' && !e.repeat && state === 'play') { mods.sneakToggle = !mods.sneakToggle; }
+  // Ctrl + litera w grze nie ma robić skrótów przeglądarki (zapisz, zakładka, zaznacz wszystko)
+  if (e.ctrlKey && state === 'play' && /^Key[ADSEQBM]$/.test(e.code)) e.preventDefault();
+  if (MOVE_CODES[e.code] && !e.metaKey && !e.altKey) move[MOVE_CODES[e.code]] = true;
   if (k.startsWith('arrow') || k === ' ') e.preventDefault();
   if (k === 'e' && state === 'play' && nearStore()) takeRoyal();
   else if ((k === ' ' || k === 'e') && state === 'play') feedQueen('worker');
@@ -977,9 +1017,11 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => {
   keys[e.key.toLowerCase()] = false;
   if (MOVE_CODES[e.code]) move[MOVE_CODES[e.code]] = false;
+  if (e.code === 'ControlLeft' || e.code === 'ControlRight') mods.sneak = false;
+  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') mods.sprint = false;
 });
 // Gdy okno traci fokus, nie dostaniemy „puszczenia” klawisza ani myszy — zerujemy wszystko, żeby mrówka sama nie szła
-function releaseAll() { for (const k in keys) keys[k] = false; for (const k in move) move[k] = false; pointer = null; }
+function releaseAll() { for (const k in keys) keys[k] = false; for (const k in move) move[k] = false; mods.sneak = mods.sprint = false; pointer = null; }
 window.addEventListener('blur', releaseAll);
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
 window.addEventListener('pointerup', () => { pointer = null; });
@@ -1071,7 +1113,7 @@ function saveGame() {
   if (!player || state === 'menu') return;
   const ids = list => list.map(t => t.id);
   const d = {
-    v: 1, diff: DIFF().id, score, level, xp, perks, speedLv, carryLv, hpLv, stock, time, won, spawnTimer, eatTimer, lastTier,
+    v: 1, diff: DIFF().id, score, level, xp, perks, speedLv, carryLv, hpLv, dmgLv, stock, time, won, spawnTimer, eatTimer, lastTier,
     quests: quests.map(({ fresh, ...q }) => q), questsDone,
     built: [...built], queen: { full: queen.full, care: queen.care }, nestHp, raidT,
     player: { x: player.x, y: player.y, scene: player.scene, hp: player.hp, angle: player.angle, carry: ids(player.carry), royal: player.royal?.id || null },
@@ -1101,6 +1143,7 @@ function loadGame() {
   const extraDorms = d.built.filter(id => /^dorm\d+$/.test(id)).length;
   for (let k = 2; k <= extraDorms + 1; k++) { addRoom(dormBuilding(k)); digAt[dormId(k)] = -99; }
   ({ score, level, xp, perks, speedLv, carryLv, hpLv, stock, time, won, spawnTimer, eatTimer, lastTier } = d);
+  dmgLv = d.dmgLv || 0;
   Object.assign(queen, d.queen);
   const types = list => list.map(typeById).filter(Boolean);
   Object.assign(player, { x: d.player.x, y: d.player.y, scene: d.player.scene, hp: d.player.hp, angle: d.player.angle, carry: types(d.player.carry), royal: d.player.royal ? typeById(d.player.royal) : null, safe: 2 });
@@ -1129,6 +1172,7 @@ window.addEventListener('beforeunload', saveGame);
 function build(B) {
   if (has(B.id) || stock < B.cost || (B.needs && !has(B.needs))) return;
   stock -= B.cost; addRoom(B); digAt[B.id] = time;
+  if (B.id === 'tower') nestHp = Math.min(nestMax(), nestHp + 100);
   questEv('build');
   nestBg = null;
   closeBuild();
@@ -1316,6 +1360,7 @@ $('buildClose').addEventListener('click', closeBuild);
 function update(dt) {
   time += dt;
   if (player.flush) { updateFlush(dt); updateFx(dt); updateHud(); return; }
+  if (player.dogDeath) { updateDogDeath(dt); updateDog(dt); updateFx(dt); updateHud(); return; }
   if (player.scene === 'salon' && player.safe <= 0 && dist(player, TOILET) < 20) {
     player.flush = { t: 0, a: Math.atan2(player.y - TOILET.y, player.x - TOILET.x) };
     flushSound();
@@ -1335,8 +1380,21 @@ function update(dt) {
   }
   const len = Math.hypot(dx, dy);
   player.idleT = len > 0 ? 0 : (player.idleT || 0) + dt;
+  // Stamina: sprint (Shift) ją zużywa; po wyczerpaniu trzeba odpocząć, aż wróci do 30
+  player.stamina ??= 100;
+  const sprint = mods.sprint && !sneaking() && len > 0 && !player.winded && player.stamina > 0;
+  if (sprint) {
+    player.stamina = Math.max(0, player.stamina - 30 * dt); player.stamRest = 0;
+    if (player.stamina <= 0) { player.winded = true; if (toastTimer <= 0) toast('Brak sił na sprint! 😮‍💨 Odpocznij chwilę.', 2); }
+    if (player.scene === 'salon' && Math.random() < dt * 14) dust('salon', player.x - Math.cos(player.angle) * 8, player.y - Math.sin(player.angle) * 8, 1, 4, '#e2e8f0');
+  } else {
+    player.stamRest = (player.stamRest || 0) + dt;
+    if (player.stamRest > 0.6) player.stamina = Math.min(100, player.stamina + 22 * dt);
+    if (player.winded && player.stamina >= 30) player.winded = false;
+  }
+  player.sprinting = sprint;
   if (len > 0) {
-    const sp = playerSpeed() * dt * climbSlow(player);
+    const sp = playerSpeed() * dt * climbSlow(player) * (sneaking() ? 0.5 : sprint ? 1.65 : 1);
     const sc = player.scene, input = Math.atan2(dy, dx);
     const base = sc === 'nest' ? corridorAssist(sc, player.x, player.y, input) : input;
     const room = (x, y) => sc === 'nest' ? -sdNest(x, y) : (walkable(sc, x, y) ? 1 : 0) + (walkable(sc, x * 2 - player.x, y * 2 - player.y) ? 1 : 0);
@@ -1464,7 +1522,7 @@ function update(dt) {
   for (const w of workers) { heal(w, w.scene, dt); updateWorker(w, dt); }
   if (DIFF().peace) enemies = []; else updateEnemies(dt);
   stock = Math.min(stock, maxStock());
-  if (!enemies.some(e => e.raid && dist(e, HOLE) < 40)) nestHp = Math.min(NEST_MAX, nestHp + dt * 1.5);
+  if (!enemies.some(e => e.raid && dist(e, HOLE) < 40)) nestHp = Math.min(nestMax(), nestHp + dt * 1.5);
   if (nestHp <= 0) return gameOver();
   if (workers.some(w => w.dead && w.type === 'nurse')) { workers = workers.filter(w => !w.dead); assignNurseRoles(); }
   workers = workers.filter(w => !w.dead);
@@ -1482,6 +1540,7 @@ function update(dt) {
   updateVacuum(dt);
   updateBall(dt);
   updateFrog(dt);
+  updateDog(dt);
   updateFog(dt);
   updateFx(dt);
   questTick(dt);
@@ -1977,7 +2036,7 @@ function enemyBite(e, prey) {
 function updateRaider(e, dt) {
   const sp = 115 + tier() * 8;
   if (DIFF().smart && e.hp < maxHpOf(e) * 0.3) { e.raid = false; e.homing = true; return; }
-  const near = [...workers.filter(w => w.scene === 'salon' && !w.dead && w.type === 'soldier'), ...(player.scene === 'salon' && player.safe <= 0 ? [player] : [])]
+  const near = [...workers.filter(w => w.scene === 'salon' && !w.dead && w.type === 'soldier'), ...(player.scene === 'salon' && player.safe <= 0 && !sneaking() ? [player] : [])]
     .find(c => dist(c, e) < 45);
   if (near && e.cd <= 0) {
     moveToward(e, near, sp, dt);
@@ -1998,7 +2057,7 @@ function updateRaider(e, dt) {
     }
     if (e.carry.length >= 2) { e.raid = false; e.homing = true; }
   }
-  if (!nestWarned && nestHp < NEST_MAX * 0.5) {
+  if (!nestWarned && nestHp < nestMax() * 0.5) {
     nestWarned = true;
     toast('🏠 Twoje mrowisko jest w niebezpieczeństwie! Wyślij żołnierzy do wejścia!', 4);
   }
@@ -2025,7 +2084,7 @@ function updateEnemy(e, dt) {
     sparkle('salon', e.x, e.y, '#fde047', 5);
     player.atkAt = time; player.angle = Math.atan2(e.y - player.y, e.x - player.x);
     biteFx('salon', player, e, '#fde047'); camShake(0.12);
-    hurtEnemy(e, 15, true);
+    hurtEnemy(e, playerBite(), true);
     if (e.dead) return;
   }
 
@@ -2044,11 +2103,11 @@ function updateEnemy(e, dt) {
     if (e.help && e.help.t > 0) {
       e.help.t -= dt;
       const h = e.help.prey;
-      if ((h === player ? player.scene === 'salon' : h.scene === 'salon' && !h.dead) && dist(e, h) < 700) { prey = h; pd = dist(e, h); }
+      if ((h === player ? player.scene === 'salon' && !sneaking() : h.scene === 'salon' && !h.dead) && dist(e, h) < 700) { prey = h; pd = dist(e, h); }
     }
     if (!prey && e.cd <= 0) {
       const cands = workers.filter(w => w.scene === 'salon' && !w.dead);
-      if (player.scene === 'salon' && player.safe <= 0 && dist(player, HOLE) > safeR()) cands.push(player);
+      if (player.scene === 'salon' && player.safe <= 0 && dist(player, HOLE) > safeR() && !sneaking()) cands.push(player);
       for (const c of cands) {
         const d = dist(e, c);
         if (d < pd && dist(c, ENEMY_HOLE) < D.hunt) { pd = d; prey = c; }
@@ -2057,6 +2116,7 @@ function updateEnemy(e, dt) {
         for (const o of enemies) if (o !== e && o.role === 'soldier' && !o.raid && !o.homing && o.inside <= 0 && dist(o, e) < 400) o.help = { prey, t: 5 };
       }
     }
+    if (prey === player && sneaking()) { prey = null; e.help = null; }
     if (prey) {
       moveToward(e, prey, 110 + tier() * 8, dt);
       if (dist(e, prey) < 14 && e.cd <= 0) enemyBite(e, prey);
@@ -2267,11 +2327,16 @@ function updateHud() {
   $('xpbar').style.width = `${(xp / xpNeed()) * 100}%`;
   $('hpfill').style.width = `${Math.max(0, player.hp / playerMaxHp()) * 100}%`;
   $('hptext').textContent = `❤️ ${Math.ceil(player.hp)} / ${playerMaxHp()}`;
+  const st = player.stamina ?? 100, stEl = $('stam');
+  $('stamfill').style.width = `${st}%`;
+  stEl.classList.toggle('show', st < 99.5 || !!player.sprinting);
+  stEl.classList.toggle('winded', !!player.winded);
+  $('sneak').classList.toggle('show', state === 'play' && sneaking());
   const raiding = (enemies || []).some(e => e.raid);
-  $('nestbar').classList.toggle('show', raiding || nestHp < NEST_MAX);
+  $('nestbar').classList.toggle('show', raiding || nestHp < nestMax());
   $('nestbar').classList.toggle('alarm', raiding);
-  $('nestfill').style.width = `${Math.max(0, nestHp / NEST_MAX) * 100}%`;
-  $('nesttext').textContent = `🏠 Mrowisko ${Math.ceil(nestHp)} / ${NEST_MAX}${raiding ? ' ⚔️' : ''}`;
+  $('nestfill').style.width = `${Math.max(0, nestHp / nestMax()) * 100}%`;
+  $('nesttext').textContent = `🏠 Mrowisko ${Math.ceil(nestHp)} / ${nestMax()}${raiding ? ' ⚔️' : ''}`;
   const ROOM_ICON = { salon: '🛋️', kitchen: '🍳', bedroom: '🛏️', bath: '🛁', yard: '🌳' };
   const rid = placeAt(player.x, player.y);
   placeEl.textContent = player.scene === 'salon' ? `${ROOM_ICON[rid]} ${rid === 'yard' ? 'Ogród' : ROOMS.find(R => R.id === rid).name}` : '🕳️ Mrowisko';
@@ -2635,6 +2700,7 @@ function drawMinimap(t) {
     ctx.fillText('🏠', HOLE.x * s + 2, HOLE.y * s - 2);
     ctx.fillText('🏠', HOLE2.x * s, HOLE2.y * s);
     if (fogOpen(DOCK.x, DOCK.y)) ctx.fillText('🔌', DOCK.x * s, DOCK.y * s + 4);
+    if (fogOpen(KENNEL.x, KENNEL.y)) ctx.fillText('🐕', KENNEL.x * s, KENNEL.y * s);
     if (!DIFF().peace && fogOpen(ENEMY_HOLE.x, ENEMY_HOLE.y)) ctx.fillText(enemy.alive ? '🔵' : '🏳️', ENEMY_HOLE.x * s, ENEMY_HOLE.y * s);
     if (!vacOff) {
       const chase = vac.mode === 'chase';
@@ -3492,6 +3558,8 @@ function buildYard(S) {
   for (const [dx, dz, r] of [[-40, 30, 18], [35, -45, 15], [55, 40, 30], [-60, -40, 13]]) mesh(CYL_HI, pad, POND.x + dx, 1.5, POND.y + dz, r, 0.6, r, S).castShadow = false;
   mesh(SPH_LO, std('#f9a8d4', 0.5), POND.x + 35, 4, POND.y - 45, 6, 4, 6, S);
   buildFrog(S);
+  buildKennel(S);
+  buildDog(S);
   for (let i = 0; i < 2; i++) {
     const rg = new THREE.Mesh(new THREE.RingGeometry(9, 10.5, 32), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.4, depthWrite: false }));
     rg.rotation.x = -Math.PI / 2; rg.position.set(POND.x - 25 + i * 20, 1.5, POND.y - 5 + i * 50); S.add(rg); fx.ripples.push(rg);
@@ -3538,16 +3606,7 @@ function buildYard(S) {
   bird(1768, 62, -276, '#ef4444', 0.9);
   for (const [z, y] of [[-490, 16], [-458, 16], [-474, 43]]) mesh(CYL_HI, bark, 400, y, z, 16, 120, 16, S).rotation.z = Math.PI / 2;
 
-  // Południe: buda, miska, marchewki, ławka, muchomory
-  rboxAt(S, wood('#d9a066', '#a8743f'), 2330, 0, 2240, 140, 70, 120, 6);
-  rboxAt(S, std('#b91c1c', 0.7), 2320, 70, 2230, 160, 8, 140, 4);
-  const dark = std('#1c1917', 0.9);
-  boxAt(S, dark, 2375, 0, 2359.5, 50, 46, 1.5);
-  mesh(CYL_HI, dark, 2400, 46, 2360.2, 25, 1.5, 25, S).rotation.x = Math.PI / 2;
-  mesh(new THREE.CylinderGeometry(1, 0.8, 1, 24), std('#3b82f6', 0.4), 2230, 7, 2340, 26, 14, 26, S);
-  for (let i = 0; i < 9; i++) mesh(SPH_LO, std('#92400e', 0.8), 2230 + Math.cos(i * 2.4) * (i % 3) * 7, 14.5, 2340 + Math.sin(i * 2.4) * (i % 3) * 7, 4, 3, 4, S);
-  stick(S, white, V(2165, 4, 2410), V(2200, 4, 2425), 3);
-  for (const [bx, bz] of [[2162, 2405], [2161, 2413], [2203, 2422], [2202, 2430]]) mesh(SPH_LO, white, bx, 4, bz, 4.5, 4.5, 4.5, S);
+  // Południe: marchewki, ławka, muchomory (buda z psem: buildKennel / buildDog)
   const carrot = std('#f97316', 0.6);
   for (let r = 0; r < 2; r++) {
     const z = 2210 + r * 110;
@@ -3585,6 +3644,109 @@ function buildYard(S) {
     });
     fx.butterflies.push({ g, wings, x, y, rx, ry, sp: 0.35 + i * 0.07 });
   });
+}
+function buildKennel(S0) {
+  // Budujemy w lokalnym układzie (front = +z), a całą grupę obracamy tak, żeby otwór patrzył na wschód (+x świata)
+  const S = new THREE.Group(); S.position.set(KENNEL.x, 0, KENNEL.y); S.rotation.y = Math.PI / 2; S0.add(S);
+  const x = 0, y = 0, W = 220, D = 190, H = 140;
+  const plank = wood('#c4874f', '#7c4a22'), roof = std('#b91c1c', 0.6), trim = std('#fef3c7', 0.7), dark = new THREE.MeshBasicMaterial({ color: '#120a05' });
+  boxAt(S, plank, x - W / 2, 0, y - D / 2, W, H, D);
+  for (const side of [-1, 1]) {
+    const r = mesh(BOX, roof, x + side * W * 0.27, H + 38, y, W * 0.62, 10, D + 30, S);
+    r.rotation.z = -side * 0.62;
+  }
+  mesh(BOX, std('#7f1d1d', 0.6), x, H + 74, y, 14, 12, D + 34, S);
+  // Szczyt (trójkąt) z przodu i z tyłu
+  const gable = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(-W / 2, 0), new THREE.Vector2(W / 2, 0), new THREE.Vector2(0, 74)]));
+  for (const zs of [-1, 1]) {
+    const tri = new THREE.Mesh(gable, plank);
+    tri.position.set(x, H, y + zs * (D / 2 + 0.5)); tri.rotation.y = zs > 0 ? 0 : Math.PI;
+    tri.castShadow = tri.receiveShadow = true; S.add(tri);
+  }
+  // Otwór (łuk) i tabliczka
+  const hole = new THREE.Mesh(new THREE.CircleGeometry(48, 28, 0, Math.PI), dark);
+  hole.position.set(x, 30, y + D / 2 + 0.6); S.add(hole);
+  boxAt(S, dark, x - 48, 0, y + D / 2 + 0.2, 96, 30, 1);
+  mesh(BOX, trim, x, 118, y + D / 2 + 2, 70, 18, 3, S);
+  mesh(BOX, std('#7c2d12', 0.6), x, 118, y + D / 2 + 3.8, 50, 5, 1, S);
+  // Miska z jedzeniem i kość
+  const bx = x - 150, bz = y + 125;
+  mesh(CYL_HI, std('#2563eb', 0.3), bx, 9, bz, 30, 18, 30, S);
+  mesh(CYL_HI, std('#a16207', 0.9), bx, 17, bz, 25, 3, 25, S);
+  const bone = new THREE.Group(); bone.position.set(x + 130, 5, y + 210); bone.rotation.y = 0.7; S.add(bone);
+  const boneM = std('#fffbeb', 0.6);
+  mesh(CYL, boneM, 0, 0, 0, 4, 44, 4, bone).rotation.z = Math.PI / 2;
+  for (const sx of [-22, 22]) for (const sz of [-4, 4]) mesh(SPH_LO, boneM, sx, 0, sz, 6, 6, 6, bone);
+}
+function buildDog(S) {
+  // Lokalnie: +x to przód (pysk), y w górę, z na boki
+  const fx = yardFx, g = new THREE.Group(); S.add(g);
+  const fur = std('#c98b4f', 0.85), furD = std('#8a5a30', 0.85), furL = std('#f1d7b0', 0.85), black = std('#111111', 0.3);
+  const body = new THREE.Group(); g.add(body);
+  mesh(SPH, fur, -5, 82, 0, 72, 40, 38, body);
+  mesh(SPH, furL, 5, 70, 0, 58, 26, 30, body);
+  mesh(SPH, fur, 48, 92, 0, 40, 40, 36, body);
+  mesh(SPH, furD, -30, 106, 0, 30, 10, 26, body).castShadow = false; // ciemna łata na grzbiecie
+  // Obroża z medalikiem
+  const collar = mesh(new THREE.TorusGeometry(26, 4, 8, 24), std('#dc2626', 0.5), 72, 112, 0, 1, 1, 1, body);
+  collar.rotation.y = Math.PI / 2; collar.rotation.x = 0.35;
+  mesh(CYL_HI, std('#facc15', 0.25, { metalness: 0.7 }), 92, 96, 0, 6, 2, 6, body).rotation.z = Math.PI / 2;
+  // Głowa: czaszka, pysk, nos, żuchwa z językiem, oczy z powiekami, uszy
+  const head = new THREE.Group(); head.position.set(98, 128, 0); body.add(head);
+  mesh(SPH, fur, 0, 0, 0, 34, 30, 31, head);
+  mesh(SPH, furL, 28, -10, 0, 25, 16, 19, head);
+  mesh(SPH, black, 52, -5, 0, 7, 6, 8.5, head);
+  const jaw = new THREE.Group(); jaw.position.set(12, -18, 0); head.add(jaw);
+  mesh(SPH, furL, 16, -2, 0, 22, 7, 15, jaw);
+  mesh(SPH, std('#9f1239', 0.6), 16, 2, 0, 18, 4, 12, jaw);
+  const tongue = mesh(SPH, std('#f472b6', 0.4), 30, -4, 0, 12, 2.5, 7, jaw);
+  const eyes = [];
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Group(); eye.position.set(22, 9, side * 14); head.add(eye); eyes.push(eye);
+    mesh(SPH, std('#ffffff', 0.2), 0, 0, 0, 7, 7, 5, eye);
+    mesh(SPH, black, 3.5, 0, side * 1.2, 4.2, 4.6, 3, eye);
+    mesh(SPH_LO, new THREE.MeshBasicMaterial({ color: '#ffffff' }), 5.6, 1.8, side * 1.8, 1.3, 1.3, 1.3, eye).castShadow = false;
+    mesh(SPH, furD, 14, 18, side * 13, 9, 3, 6, head); // brwi
+  }
+  const ears = [];
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Group(); ear.position.set(-4, 18, side * 24); head.add(ear); ears.push({ g: ear, side });
+    const e = mesh(SPH, furD, 0, -18, side * 5, 11, 26, 6, ear); e.rotation.x = side * 0.25;
+  }
+  // Nogi (biodro → łapa) i ogon
+  const legs = [];
+  for (const [lx, ph] of [[52, 0], [-48, Math.PI]]) for (const side of [-1, 1]) {
+    const hip = new THREE.Group(); hip.position.set(lx, 74, side * 24); body.add(hip);
+    mesh(CYL_HI, fur, 0, -32, 0, 11, 64, 11, hip);
+    mesh(SPH, furL, 6, -66, 0, 14, 8, 12, hip);
+    legs.push({ g: hip, ph: ph + (side > 0 ? Math.PI : 0), front: lx > 0 });
+  }
+  const tail = new THREE.Group(); tail.position.set(-72, 100, 0); body.add(tail);
+  const tm = mesh(SPH, fur, -20, 22, 0, 9, 30, 9, tail); tm.rotation.z = 0.7;
+  mesh(SPH, furL, -38, 44, 0, 8, 10, 8, tail);
+  fx.dog = { g, body, head, jaw, tongue, eyes, ears, legs, tail };
+}
+function animDog(fx, t, dt) {
+  const D = fx.dog; if (!D) return;
+  const run = dog.mode === 'chase' || dog.mode === 'home' ? 1 : 0;
+  D.g.position.set(dog.x, 0, dog.y);
+  D.g.rotation.y = -dog.a;
+  const lie = 1 - dog.stand;
+  const ph = dog.walk * 1.6;
+  D.body.position.y = -40 * lie + (run ? Math.abs(Math.sin(ph)) * 7 : 0);
+  D.body.rotation.z = run ? Math.sin(ph * 2) * 0.05 : 0;
+  // Oddech we śnie
+  D.body.scale.y = 1 + (lie > 0.5 ? Math.sin(t * 1.8) * 0.025 : 0);
+  for (const L of D.legs) L.g.rotation.z = lie * (L.front ? 1.4 : 1.25) + run * Math.sin(ph + L.ph) * 0.75;
+  D.head.position.y = 128 - 48 * lie;
+  D.head.rotation.z = -0.28 * lie + (dog.mode === 'wake' ? Math.sin(t * 20) * 0.05 : 0) + (run ? Math.sin(ph * 2) * 0.06 : 0);
+  D.jaw.rotation.z = -Math.max(dog.jaw, run * 0.18);
+  D.tongue.visible = run > 0 || dog.mode === 'chomp';
+  const shut = dog.mode === 'sleep' ? 0.12 : 1;
+  for (const e of D.eyes) e.scale.y = shut;
+  for (const E of D.ears) E.g.rotation.x = E.side * (0.15 + run * Math.sin(ph * 2 + 1) * 0.35 + lie * 0.35);
+  D.tail.rotation.x = run ? Math.sin(t * 20) * 0.6 : dog.mode === 'wake' ? Math.sin(t * 12) * 0.4 : 0;
+  D.tail.rotation.z = lie * -0.9;
 }
 function buildFrog(S) {
   // Lokalnie: +x to przód (pysk), y w górę, z na boki
@@ -3883,6 +4045,12 @@ function updateSnow(dt) {
     for (const w of workers) if (w.scene === 'salon' && !w.dead) press(w, antR(antType(w.type).size));
     for (const e of enemies) if (!e.dead && !(e.inside > 0)) press(e, antR(ENEMY_TYPES[e.role].size || 1.1));
     if (Math.hypot(BALL.vx, BALL.vy) > 1) press(BALL, BALL.r * 0.75);
+    if (dog.mode === 'chase' || dog.mode === 'home') {
+      // Łapy psa: dwa ślady obok siebie
+      const sx = -Math.sin(dog.a) * 22, sy = Math.cos(dog.a) * 22;
+      dog.pawL ??= {}; dog.pawR ??= {};
+      for (const [P, s] of [[dog.pawL, 1], [dog.pawR, -1]]) { P.x = dog.x + sx * s; P.y = dog.y + sy * s; press(P, 13); }
+    }
   }
   // Padający śnieg powoli zasypuje koleiny i rozgarnia wały
   SNOW.fillT -= dt;
@@ -4017,6 +4185,113 @@ function updateFrog(dt) {
     beep(900, 0.06, 'square', 0.05);
   }
 }
+// ---------- Pies ----------
+// Śpi przy budzie. Gdy podejdziesz bliżej niż DOG.wake, budzi się, szczeka i goni cię po ogrodzie
+// (do domu nie wejdzie). Jeśli cię złapie — od razu giniesz (animacja), budzisz się w mrowisku bez jedzenia.
+const dogFree = (x, y) => walkable('salon', x, y) && !(x > -30 && x < HOUSE.w + 30 && y > -30 && y < HOUSE.h + 30);
+function dogBark() {
+  dog.jaw = 0.55; dog.barkT = 0;
+  floatText('salon', dog.x + Math.cos(dog.a) * 120, dog.y + Math.sin(dog.a) * 120 - 60, 'HAU! HAU!', '#fef3c7');
+  if (player.scene === 'salon' && dist(player, dog) < 1100) { beep(190, 0.09, 'square', 0.13); setTimeout(() => beep(150, 0.12, 'square', 0.13), 140); }
+}
+function dogStep(tx, ty, sp, dt) {
+  const want = Math.atan2(ty - dog.y, tx - dog.x);
+  for (const off of [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4]) {
+    const a = want + off, nx = dog.x + Math.cos(a) * sp * dt, ny = dog.y + Math.sin(a) * sp * dt;
+    if (!dogFree(nx, ny)) continue;
+    dog.x = nx; dog.y = ny; dog.walk += sp * dt / 40;
+    dog.a += ((((a - dog.a) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI) * Math.min(1, dt * 9);
+    return true;
+  }
+  return false;
+}
+function updateDog(dt) {
+  dog.t += dt; dog.cd -= dt; dog.barkT += dt;
+  dog.jaw = Math.max(0, dog.jaw - dt * 2.2);
+  const P = player, here = P.scene === 'salon' && !inHouse(P.x, P.y) && !P.flush && !P.dogDeath;
+  const mouth = { x: dog.x + Math.cos(dog.a) * DOG.mouth, y: dog.y + Math.sin(dog.a) * DOG.mouth };
+  dog.stand += ((dog.mode === 'sleep' || dog.mode === 'settle' ? 0 : 1) - dog.stand) * Math.min(1, dt * 6);
+  switch (dog.mode) {
+    case 'sleep':
+      if (dog.barkT > 2.2) { dog.barkT = 0; if (P.scene === 'salon' && dist(P, dog) < 900) floatText('salon', dog.x + 40, dog.y - 90, 'Zzz…', '#bfdbfe'); }
+      if (dog.cd <= 0 && here && P.safe <= 0 && !sneaking() && dist(P, dog) < DOG.wake) {
+        dog.mode = 'wake'; dog.t = 0;
+        dogBark(); camShake(0.2);
+        toast('🐕 Pies się obudził! Uciekaj do domu albo do mrowiska!', 3);
+      }
+      break;
+    case 'wake': {
+      const want = Math.atan2(P.y - dog.y, P.x - dog.x);
+      dog.a += ((((want - dog.a) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI) * Math.min(1, dt * 8);
+      if (dog.t > 0.6) { dog.mode = 'chase'; dog.t = 0; }
+      break;
+    }
+    case 'chase':
+      if (!here || dist(P, KENNEL) > DOG.give) { dog.mode = 'home'; dog.t = 0; break; }
+      // Skradająca się mrówka znika psu z oczu (chyba że jest tuż przy jego pysku)
+      if (sneaking() && dist(mouth, P) > 60) {
+        dog.mode = 'home'; dog.t = 0; dog.cd = 2;
+        floatText('salon', dog.x, dog.y - 80, '❓', '#fef3c7');
+        break;
+      }
+      dogStep(P.x, P.y, DOG.speed, dt);
+      if (dog.barkT > 1.1) dogBark();
+      if (P.safe <= 0 && (dist(mouth, P) < DOG.catchR || dist(dog, P) < 70)) dogCatch();
+      break;
+    case 'home':
+      if (dist(dog, DOG_BED) < 12 || dog.t > 25) { dog.mode = 'settle'; dog.t = 0; break; }
+      dogStep(DOG_BED.x, DOG_BED.y, DOG.speed * 0.45, dt);
+      break;
+    case 'settle': {
+      dog.a += ((((DOG_REST_A - dog.a) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI) * Math.min(1, dt * 3);
+      if (dog.t > 1.2) { dog.mode = 'sleep'; dog.t = 0; dog.cd = Math.max(dog.cd, 3); }
+      break;
+    }
+    case 'chomp':
+      dog.jaw = dog.t < 0.15 ? 0.7 : dog.t < 0.6 ? 0.05 + Math.abs(Math.sin(dog.t * 30)) * 0.15 : 0;
+      if (dog.t > 1.4) { dog.mode = 'home'; dog.t = 0; dog.cd = 10; }
+      break;
+  }
+}
+function dogCatch() {
+  const P = player;
+  dog.mode = 'chomp'; dog.t = 0;
+  P.dogDeath = { t: 0, x: P.x, y: P.y, a: dog.a, landed: false };
+  P.carry = []; P.royal = null; pointer = null;
+  camShake(0.55);
+  sparkle('salon', P.x, P.y, '#ffffff', 16);
+  floatText('salon', P.x, P.y - 30, 'CHAP!', '#fca5a5');
+  beep(120, 0.18, 'sawtooth', 0.14); setTimeout(() => beep(90, 0.25, 'square', 0.12), 120);
+}
+// Animacja śmierci: mrówka trzepie się w pysku, wylatuje wysoko w powietrze kręcąc się, spada na plecy z gwiazdkami
+function updateDogDeath(dt) {
+  const d = player.dogDeath;
+  d.t += dt;
+  const fx = Math.cos(d.a), fy = Math.sin(d.a);
+  const mx = dog.x + fx * DOG.mouth, my = dog.y + fy * DOG.mouth;
+  if (d.t < 0.55) {
+    d.px = mx + rand(-3, 3); d.py = my + rand(-3, 3); d.h = 26 + Math.sin(d.t * 40) * 6; d.spin = Math.sin(d.t * 50) * 0.8; d.flip = 0;
+  } else if (d.t < 1.45) {
+    const k = (d.t - 0.55) / 0.9;
+    d.px = mx + fx * 170 * k; d.py = my + fy * 170 * k;
+    d.h = 26 + 190 * Math.sin(Math.PI * k) - 26 * k;
+    d.spin = k * Math.PI * 5; d.flip = k * Math.PI * 3;
+  } else {
+    if (!d.landed) {
+      d.landed = true; camShake(0.3);
+      dust('salon', d.px, d.py, 10, 16, '#e2e8f0'); sparkle('salon', d.px, d.py, '#fde047', 14);
+      floatText('salon', d.px, d.py - 20, '💫 💫 💫', '#fde047');
+      beep(80, 0.3, 'sine', 0.15);
+    }
+    d.h = 0; d.spin = 0; d.flip = Math.PI;
+  }
+  if (d.t > 2.6) {
+    player.dogDeath = null;
+    player.hp = playerMaxHp(); player.carry = []; player.safe = 2.5;
+    player.scene = 'nest'; player.x = N.store.x + 40; player.y = N.store.y; player.portalLock = null;
+    toast('🐕 Pies cię dorwał! Obudziłeś się w mrowisku. Jedzenie przepadło — omijaj budę!', 4);
+  }
+}
 function animFrog(fx, t, dt) {
   const F = fx.frog, L = frog.lick;
   const tgt = L ? { x: L.tx, y: L.ty } : player.scene === 'salon' && dist(player, FROG) < 320 ? player : null;
@@ -4083,6 +4358,7 @@ function updateYard(t, dt) {
   });
   fx.ripples.forEach((rg, i) => { const k = (t * 0.35 + i / 2) % 1; rg.scale.setScalar(1 + k * 5); rg.material.opacity = 0.45 * (1 - k); });
   animFrog(fx, t, dt);
+  animDog(fx, t, dt);
   updateSnow(dt);
   if (fx.snowfall) {
     const u = fx.snowfall.uniforms;
@@ -4754,7 +5030,7 @@ function freezeStatic(root, dynamic) {
   freezeStatic(salonScene, [
     wallG.N, wallG.W, salonSun, salonSun.target, vacMesh, plantLeaves, marker,
     bathFx?.stream, ...(bathFx?.drops || []), ...(bathFx?.ripples || []), bathFx?.foam, toiletFx?.swirl, toiletFx?.water,
-    Y.frog, Y.tongue, Y.tongueTip, Y.ball, SNOW.mesh, ...(Y.flowers || []), ...(Y.birds || []), ...(Y.crowns || []), ...(Y.ripples || []),
+    Y.frog, Y.tongue, Y.tongueTip, Y.ball, SNOW.mesh, Y.dog?.g, ...(Y.flowers || []), ...(Y.birds || []), ...(Y.crowns || []), ...(Y.ripples || []),
     ...(Y.butterflies || []).map(b => b.g),
   ]);
   freezeStatic(nestScene, [queenMesh, ...eggMeshes, nestSun, nestSun.target, torch, marker, nestStatic]);
@@ -5088,13 +5364,23 @@ function draw(t) {
   const fk = player.flush ? Math.min(1, player.flush.t / 1.6) : 0;
   pm.scale.setScalar(pm.userData.base * (1 - fk * 0.85));
   if (fk) { pm.position.y = elev - fk * 14; pm.rotation.z = Math.sin(t * 20) * 0.3 * fk; }
+  if (sneaking()) { pm.scale.y *= 0.68; pm.position.y -= 0.8; } // skradanie: mrówka przyciśnięta do ziemi
+  const dd = player.dogDeath;
+  if (dd && dd.px !== undefined) {
+    // Lot mrówki złapanej przez psa (pozycję liczy updateDogDeath)
+    pm.visible = true;
+    pm.position.set(dd.px, dd.h + surfaceAt(dd.px, dd.py), dd.py);
+    pm.rotation.set(dd.flip, -dd.a + dd.spin, 0);
+    if (dd.landed) for (const L of pm.userData.legs) L.pivot.rotation.x = Math.sin(t * 25 + L.phase * 3) * 0.5; // nóżki drgają
+    pm.scale.setScalar(pm.userData.base * (dd.t > 2.2 ? Math.max(0.01, 1 - (dd.t - 2.2) / 0.4) : 1));
+  }
   if (toiletFx) {
     toiletFx.swirl.visible = !!player.flush;
     if (player.flush) { toiletFx.swirl.rotation.y = -t * 12; toiletFx.swirl.scale.setScalar(1 - fk * 0.6); toiletFx.swirl.position.y = 35 - fk * 4; }
     toiletFx.water.rotation.y = player.flush ? -t * 10 : 0;
   }
   if (marker.parent !== S) S.add(marker);
-  marker.visible = !player.flush;
+  marker.visible = !player.flush && !player.dogDeath;
   marker.position.set(player.x, elev + 0.5, player.y);
   marker.userData.ring.rotation.z = t * 2;
   for (const [k, m] of meshes) {
