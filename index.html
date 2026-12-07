@@ -347,7 +347,7 @@ const KENNEL = { x: 2400, y: 2300, r: 100 };
 const DOG_BED = { x: KENNEL.x + 225, y: KENNEL.y + 10 }, DOG_REST_A = 0;
 const DOG = { wake: 250, speed: 225, give: 1050, catchR: 34, mouth: 150 };
 let dog = { x: DOG_BED.x, y: DOG_BED.y, a: DOG_REST_A, mode: 'sleep', t: 0, cd: 0, barkT: 0, walk: 0, stand: 0, jaw: 0 };
-const OBST = [POND, ...TREES, ...BUSHES, KENNEL];
+const OBST = [POND, ...TREES, ...BUSHES, KENNEL, { x: 1290, y: 265, r: 78 }, { x: -130, y: 1430, r: 46 }]; // + choinka i bałwan
 // Żaba na liściu w stawie: łapie językiem jedzenie niesione przez gracza
 const FROG = { x: POND.x + 55, y: POND.y + 40 }, FROG_REACH = 130, LICK_T = 0.7;
 let frog = { cd: 0, lick: null, warned: false };
@@ -518,7 +518,10 @@ const FURN = [
   { id: 'bsink', x: 1700, y: 1124, w: 230, h: 110 },
   { id: 'washer', x: 2590, y: 1124, w: 180, h: 170 },
   { id: 'toilet', x: 1414, y: 1744, w: 120, h: 96 },
+  { id: 'xmastree', x: 1205, y: 185, w: 170, h: 175 },
 ];
+// Święta: choinka w salonie i bałwan w ogrodzie (przeszkody dla mrówek)
+const XMAS_TREE = { x: 1290, y: 265, r: 78 }, SNOWMAN = { x: -130, y: 1430, r: 46 };
 
 const SPOTS = [
   { x: 800, y: 120, name: 'na kanapie' },
@@ -3056,6 +3059,8 @@ function antMats(pal) {
   return antMatCache.get(pal);
 }
 const ANT_SCALE = 0.7; // wspólna skala wszystkich mrówek (gracz, robotnice, wrogowie, królowa)
+let santaCache = null;
+const santaMats = () => santaCache ??= { red: std('#dc2626', 0.75), fur: std('#fdfdfd', 0.95) };
 function makeAnt(pal, s, opts = {}) {
   const M = antMats(pal), g = new THREE.Group();
   const hs = opts.head || 1, jw = opts.jaws || 1, hx = 7 + (hs - 1) * 2.5;
@@ -3108,6 +3113,17 @@ function makeAnt(pal, s, opts = {}) {
     mesh(CYL_HI, straw, 0, 0, 0, 5.2, 0.35, 5.2, hat);
     mesh(CYL_HI, straw, 0, 1.2, 0, 2.6, 2.4, 2.6, hat);
     mesh(CYL_HI, std('#b91c1c', 0.6), 0, 0.55, 0, 2.7, 0.6, 2.7, hat);
+    g.add(hat);
+  } else if (opts.santa !== false) {
+    // Czapka Mikołaja: czerwony stożek przechylony do tyłu, z opadającym czubkiem, białym futerkiem i pomponem
+    const S = santaMats(), hat = new THREE.Group();
+    hat.position.set(hx - 0.4 * hs, 5 + 2.25 * hs, 0); hat.rotation.z = 0.32;
+    const brim = mesh(new THREE.TorusGeometry(2.55 * hs, 0.75 * hs, 8, 20), S.fur, 0, 0, 0, 1, 1, 1, hat);
+    brim.rotation.x = Math.PI / 2;
+    mesh(CONE, S.red, 0, 2.4 * hs, 0, 2.5 * hs, 4.8 * hs, 2.5 * hs, hat);
+    const tip = new THREE.Group(); tip.position.set(0, 4.6 * hs, 0); tip.rotation.z = 1.0; hat.add(tip);
+    mesh(CONE, S.red, 0, 1.3 * hs, 0, 1.05 * hs, 2.8 * hs, 1.05 * hs, tip);
+    mesh(SPH_LO, S.fur, 0, 2.8 * hs, 0, 1.05 * hs, 1.05 * hs, 1.05 * hs, tip);
     g.add(hat);
   }
   const carry = new THREE.Group(); carry.position.set(hx + 6.5 + (jw - 1) * 1.5, 5, 0); g.add(carry);
@@ -3320,6 +3336,7 @@ function buildSalon() {
   S.add(wallG.N, wallG.W);
   buildRooms(S, wallM, white);
   buildYard(S);
+  buildChristmas(S);
   boxAt(S, std('#f5f5f4', 0.5), 1210, 45, m - 2, 240, 105, 5);
   const glass = boxAt(S, std('#bae6fd', 0.1, { emissive: '#bae6fd', emissiveIntensity: 0.55 }), 1220, 55, m, 220, 85, 3);
   glass.castShadow = false;
@@ -3746,6 +3763,121 @@ function buildYard(S) {
     });
     fx.butterflies.push({ g, wings, x, y, rx, ry, sp: 0.35 + i * 0.07 });
   });
+}
+// ---------- Ozdoby świąteczne ----------
+// Lampki: 4 kolory, każdy jako jeden InstancedMesh; miganie = zmiana jasności materiału (tanie, bez ruszania obiektów)
+const XMAS = { mats: null };
+function xmasBulbs(S, points, size = 2.2) {
+  XMAS.mats ??= ['#ef4444', '#facc15', '#22c55e', '#3b82f6'].map(c => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.2, roughness: 0.3 }));
+  const groups = [[], [], [], []];
+  points.forEach((p, i) => groups[i % 4].push(p));
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = V(size, size * 1.25, size);
+  groups.forEach((pts, ci) => {
+    if (!pts.length) return;
+    const im = new THREE.InstancedMesh(SPH_LO, XMAS.mats[ci], pts.length);
+    pts.forEach((p, i) => { m4.compose(p, q, sc); im.setMatrixAt(i, m4); });
+    im.castShadow = false; im.frustumCulled = false; S.add(im);
+  });
+}
+function animXmas(t) {
+  if (!XMAS.mats) return;
+  XMAS.mats.forEach((m, i) => { const k = 0.5 + 0.5 * Math.sin(t * 2.6 + i * 1.57); m.emissiveIntensity = 0.25 + 2.2 * k * k; });
+  if (XMAS.star) XMAS.star.emissiveIntensity = 1.1 + Math.sin(t * 3) * 0.35;
+}
+function buildChristmas(S) {
+  const r = seeded(1225);
+  // --- Choinka w salonie ---
+  const { x: tx, y: tz } = XMAS_TREE;
+  mesh(CYL_HI, std('#b91c1c', 0.6), tx, 9, tz, 26, 18, 26, S); // doniczka
+  mesh(CYL_HI, std('#7c2d12', 0.9), tx, 30, tz, 9, 26, 9, S);  // pień
+  const needles = std('#166534', 0.85), needles2 = std('#15803d', 0.85);
+  const layers = [[76, 82, 75], [62, 72, 117], [46, 62, 155], [30, 52, 188]]; // [promień, wysokość, środek y]
+  layers.forEach(([rad, h, cy], i) => mesh(CONE, i % 2 ? needles2 : needles, tx, cy, tz, rad, h, rad, S));
+  const radiusAt = y => { // promień choinki na danej wysokości (najszersza warstwa w tym miejscu)
+    let best = 0;
+    for (const [rad, h, cy] of layers) { const b = cy - h / 2; if (y >= b && y <= b + h) best = Math.max(best, rad * (1 - (y - b) / h)); }
+    return best;
+  };
+  // Bombki
+  const baubleM = ['#dc2626', '#facc15', '#2563eb', '#e5e7eb', '#a855f7'].map(c => std(c, 0.15, { metalness: 0.6 }));
+  layers.forEach(([rad, h, cy], li) => {
+    const n = 7 - li, y = cy - h / 2 + h * 0.22;
+    for (let i = 0; i < n; i++) {
+      const a = i / n * Math.PI * 2 + li * 0.7, rr = radiusAt(y) + 2.5, s = 5.5 - li * 0.6;
+      mesh(SPH, baubleM[(i + li) % baubleM.length], tx + Math.cos(a) * rr, y - 3, tz + Math.sin(a) * rr, s, s, s, S);
+    }
+  });
+  // Lampki (spirala) i złoty łańcuch (druga spirala)
+  const bulbs = [], beads = [];
+  for (let i = 0; i < 64; i++) { const k = i / 64, y = 32 + k * 178, a = k * Math.PI * 9; bulbs.push(V(tx + Math.cos(a) * (radiusAt(y) + 1.5), y, tz + Math.sin(a) * (radiusAt(y) + 1.5))); }
+  xmasBulbs(S, bulbs, 2.4);
+  for (let i = 0; i < 140; i++) { const k = i / 140, y = 36 + k * 170, a = k * Math.PI * 7 + Math.PI; beads.push(V(tx + Math.cos(a) * (radiusAt(y) + 1), y, tz + Math.sin(a) * (radiusAt(y) + 1))); }
+  const bead = new THREE.InstancedMesh(SPH_LO, std('#fbbf24', 0.25, { metalness: 0.8 }), beads.length), m4 = new THREE.Matrix4(), q0 = new THREE.Quaternion();
+  beads.forEach((p, i) => { m4.compose(p, q0, V(1.5, 1.5, 1.5)); bead.setMatrixAt(i, m4); });
+  bead.castShadow = false; S.add(bead);
+  // Gwiazda na czubku (świeci)
+  const pts = [];
+  for (let i = 0; i < 10; i++) { const a = Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? 6.5 : 15; pts.push(new THREE.Vector2(Math.cos(a) * rr, Math.sin(a) * rr)); }
+  const starGeo = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: 3, bevelEnabled: false }); starGeo.center();
+  const starM = new THREE.MeshStandardMaterial({ color: '#fde047', emissive: '#facc15', emissiveIntensity: 1.2, metalness: 0.4, roughness: 0.3 });
+  XMAS.star = starM;
+  const star = new THREE.Mesh(starGeo, starM); star.position.set(tx, 222, tz); star.rotation.y = Math.PI / 4; S.add(star);
+  // Prezenty pod choinką
+  const gifts = [[-58, 40, 30, 26, '#dc2626', '#fde047'], [42, 52, 34, 22, '#2563eb', '#f8fafc'], [62, -18, 24, 30, '#16a34a', '#dc2626'], [-30, 70, 22, 18, '#a855f7', '#fde047'], [10, 78, 28, 20, '#f97316', '#16a34a']];
+  for (const [ox, oz, s, h, c, rb] of gifts) {
+    const gx = tx + ox, gz = tz + oz, rot = r() * 1.2;
+    const g = new THREE.Group(); g.position.set(gx, 0, gz); g.rotation.y = rot; S.add(g);
+    mesh(BOX, std(c, 0.6), 0, h / 2, 0, s, h, s, g);
+    const rib = std(rb, 0.4);
+    mesh(BOX, rib, 0, h / 2 + 0.2, 0, s + 0.6, h + 0.6, 4, g);
+    mesh(BOX, rib, 0, h / 2 + 0.2, 0, 4, h + 0.6, s + 0.6, g);
+    for (const side of [-1, 1]) { const bow = mesh(new THREE.TorusGeometry(3.2, 1.1, 6, 12), rib, side * 3, h + 2.5, 0, 1, 1, 1, g); bow.rotation.y = Math.PI / 2; bow.rotation.x = side * 0.5; }
+  }
+
+  // --- Bałwan w ogrodzie ---
+  const { x: sx, y: sz } = SNOWMAN, snow = std('#f8fafc', 0.9), coal = std('#111827', 0.6);
+  mesh(SPH, snow, sx, 30, sz, 36, 33, 36, S);
+  mesh(SPH, snow, sx, 82, sz, 27, 25, 27, S);
+  mesh(SPH, snow, sx, 122, sz, 19, 18, 19, S);
+  const face = Math.PI / 4; // patrzy w stronę kamery (płd.-wsch.)
+  const fx = Math.cos(face), fz = Math.sin(face), px = -fz, pz = fx;
+  for (const s of [-1, 1]) mesh(SPH_LO, coal, sx + fx * 16 + px * 6 * s, 128, sz + fz * 16 + pz * 6 * s, 2.4, 2.4, 2.4, S);
+  for (let i = 0; i < 5; i++) { const a = (i - 2) * 0.32; mesh(SPH_LO, coal, sx + fx * 17.5 + px * a * 16, 116 - Math.abs(i - 2) * 1.5 + Math.abs(a) * 3, sz + fz * 17.5 + pz * a * 16, 1.4, 1.4, 1.4, S); }
+  for (const y of [70, 84, 98]) mesh(SPH_LO, coal, sx + fx * (y === 84 ? 27 : 25), y, sz + fz * (y === 84 ? 27 : 25), 2.6, 2.6, 2.6, S);
+  stick(S, std('#f97316', 0.6), V(sx + fx * 17, 123, sz + fz * 17), V(sx + fx * 34, 121, sz + fz * 34), 2.2); // marchewka
+  const scarf = mesh(new THREE.TorusGeometry(20, 4.5, 8, 22), std('#dc2626', 0.8), sx, 103, sz, 1, 1, 1, S); scarf.rotation.x = Math.PI / 2;
+  mesh(BOX, std('#dc2626', 0.8), sx + fx * 14 + px * 10, 88, sz + fz * 14 + pz * 10, 7, 26, 3, S).rotation.y = -face;
+  mesh(CYL_HI, coal, sx, 141, sz, 17, 2.5, 17, S); // kapelusz
+  mesh(CYL_HI, coal, sx, 156, sz, 11, 28, 11, S);
+  mesh(CYL_HI, std('#16a34a', 0.6), sx, 145.5, sz, 11.3, 4, 11.3, S);
+  const twig = std('#5b3a1f', 0.9);
+  for (const s of [-1, 1]) {
+    const a0 = V(sx + px * 24 * s, 88, sz + pz * 24 * s), a1 = V(sx + px * 58 * s, 112, sz + pz * 58 * s);
+    stick(S, twig, a0, a1, 1.6);
+    stick(S, twig, a0.clone().lerp(a1, 0.7), V(a1.x + px * 6 * s, 124, a1.z + pz * 6 * s), 1);
+  }
+
+  // --- Laski cukrowe w śniegu przy ścieżce do kopca i przy budzie ---
+  const stripes = canvasTex(64, 64, (w, h) => {
+    ctx.fillStyle = '#fefefe'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#dc2626';
+    for (let i = -h; i < w + h; i += 16) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + 8, 0); ctx.lineTo(i + 8 + h, h); ctx.lineTo(i + h, h); ctx.fill(); }
+  });
+  stripes.wrapS = stripes.wrapT = THREE.RepeatWrapping; stripes.repeat.set(6, 1);
+  const caneM = new THREE.MeshStandardMaterial({ map: stripes, roughness: 0.45 });
+  const caneCurve = new THREE.CatmullRomCurve3([V(0, 0, 0), V(0, 34, 0), V(0, 44, 0), V(5, 50, 0), V(12, 47, 0), V(14, 40, 0)]);
+  const caneGeo = new THREE.TubeGeometry(caneCurve, 24, 2.2, 8, false);
+  for (const [cx, cz, rot] of [[-230, 1260, 0.4], [-60, 1300, 2.2], [-230, 1560, -0.8], [40, 1500, 1.6], [KENNEL.x + 180, KENNEL.y - 120, 0.9], [KENNEL.x + 320, KENNEL.y + 120, -1.1]]) {
+    const c = new THREE.Mesh(caneGeo, caneM); c.position.set(cx, 0, cz); c.rotation.y = rot; c.castShadow = true; S.add(c);
+  }
+
+  // --- Lampki na dachu budy (wzdłuż dolnych krawędzi dachu) ---
+  const kb = [];
+  for (const side of [-1, 1]) for (let i = 0; i <= 10; i++) {
+    const k = i / 10, along = -108 + k * 216;
+    kb.push(V(KENNEL.x + along, 138 + Math.sin(k * Math.PI) * -4, KENNEL.y + side * 116));
+  }
+  xmasBulbs(S, kb, 2.6);
 }
 function buildKennel(S0) {
   // Budujemy w lokalnym układzie (front = +z), a całą grupę obracamy tak, żeby otwór patrzył na wschód (+x świata)
@@ -5033,7 +5165,7 @@ function buildNest() {
   nestBg = true;
 }
 function buildNestDynamic() {
-  queenMesh = makeAnt(PAL.queen, 3.2, { wings: true });
+  queenMesh = makeAnt(PAL.queen, 3.2, { wings: true, santa: false }); // królowa ma koronę
   queenMesh.position.set(N.queen.x, 0, N.queen.y + 10);
   nestScene.add(queenMesh);
   crownMesh = new THREE.Group();
@@ -5186,6 +5318,7 @@ function updateSalon3d(t, dt) {
     placeAnt(sync(e, () => makeAnt(PAL[ENEMY_TYPES[e.role].pal], T.size, { head: T.head && 1.35, jaws: T.jaws && 1.9 }), S), e, elevOf(e, 'salon', dt));
   }
   updateVacuumMesh(t);
+  animXmas(t);
   const hue = (t * 0.11) % 1;
   tvScreen.material.emissive.setHSL(hue, 0.8, 0.5);
   tvLight.color.setHSL(hue, 0.8, 0.6);
