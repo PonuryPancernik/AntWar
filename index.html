@@ -798,10 +798,23 @@ function hurtEnemy(e, n, byUs) {
     if (byUs) { floatText('salon', e.x, e.y - 30, '+15 ⭐'); addPoints(15); }
   }
 }
+// Odrzut sprawdza drogę krok po kroku i zatrzymuje się przed ścianą / meblem / przeszkodą.
+// Gdy prosto za plecami jest ściana, odbija w bok (wcześniej odkurzacz wpychał mrówkę w ścianę).
 function knockback(e, from, d) {
-  const dx = e.x - from.x, dy = e.y - from.y, l = Math.hypot(dx, dy) || 1;
-  const p = inRoom(e.x + dx / l * d, e.y + dy / l * d);
-  e.x = p.x; e.y = p.y;
+  const sc = e.scene || 'salon', base = Math.atan2(e.y - from.y, e.x - from.x);
+  let best = null, bestD = -1;
+  for (const off of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2.2, -2.2]) {
+    const a = base + off;
+    let px = e.x, py = e.y, got = 0;
+    for (let s = 4; s <= d; s += 4) {
+      const nx = e.x + Math.cos(a) * s, ny = e.y + Math.sin(a) * s;
+      if (!walkable(sc, nx, ny)) break;
+      px = nx; py = ny; got = s;
+    }
+    if (got > bestD + 10) { bestD = got; best = { x: px, y: py }; } // kierunek prosto ma pierwszeństwo, chyba że boczny jest dużo lepszy
+    if (got >= d) break;
+  }
+  if (best && bestD > 0) { const p = inRoom(best.x, best.y); e.x = p.x; e.y = p.y; }
 }
 const hospitalPath = via2 => [...(via2 ? [] : [N.junction]), N.store, N.nursery, { x: N.hospital.x + rand(-25, 25), y: N.hospital.y + rand(-15, 15) }];
 function pickExit(w) {
