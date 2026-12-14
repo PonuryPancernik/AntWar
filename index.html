@@ -95,8 +95,28 @@
   }
   #queenPanel small, .card small { font-size: 12px; font-weight: 400; opacity: 0.9; }
   #buildBtn { position: absolute; bottom: 16px; left: 12px; font-size: 15px; padding: 10px 16px; display: none; }
-  /* Przyciski dotykowe (telefon/tablet): skradanie, sprint, zeskok z odkurzacza */
-  #touchCtl { position: absolute; left: 12px; bottom: 72px; display: none; flex-direction: column; gap: 10px; }
+  /* Sterowanie dotykowe (telefon/tablet): joystick po lewej, przyciski akcji po prawej nad minimapą */
+  #joy {
+    position: absolute; left: 18px; bottom: 18px; width: 128px; height: 128px; border-radius: 50%; display: none;
+    background: radial-gradient(circle, rgba(28, 18, 9, 0.35), rgba(28, 18, 9, 0.6));
+    border: 2px solid rgba(251, 191, 36, 0.4); touch-action: none; user-select: none;
+  }
+  body.touch #joy.on { display: block; }
+  #joyKnob {
+    position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #fde68a, #d97706); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5); pointer-events: none;
+  }
+  body.touch #buildBtn { left: 50%; transform: translateX(-50%); }
+  body.touch #queenPanel { bottom: 160px; max-width: calc(100% - 24px); }
+  #touchCtl { position: absolute; right: 18px; bottom: 210px; display: none; flex-direction: column; gap: 10px; align-items: center; }
+  #touchCtl button#tAction { width: 70px; height: 70px; font-size: 30px; background: rgba(180, 83, 9, 0.85); border-color: #fde68a; }
+  #touchCtl button#tAction small { display: block; font-size: 10px; margin-top: -4px; }
+  @media (max-width: 640px) {
+    .pill { font-size: 11px; padding: 6px 10px; }
+    #xp, #hp, #stam, #nestbar { width: 150px; }
+    #tut { width: 200px; font-size: 12px; }
+    #sneak { left: 170px; font-size: 10px; }
+  }
   body.touch #touchCtl.on { display: flex; }
   #touchCtl button {
     width: 58px; height: 58px; padding: 0; font-size: 26px; border-radius: 50%; touch-action: none; user-select: none;
@@ -288,7 +308,9 @@
   </div>
   <div id="queenPanel"></div>
   <button id="buildBtn"></button>
+  <div id="joy"><div id="joyKnob"></div></div>
   <div id="touchCtl">
+    <button id="tAction" title="Akcja" class="hidden"></button>
     <button id="tSneak" title="Skradanie">🤫</button>
     <button id="tSprint" title="Sprint (przytrzymaj)">💨</button>
     <button id="tDismount" title="Zeskocz z odkurzacza" class="hidden">⬇️</button>
@@ -1109,10 +1131,34 @@ if ('ontouchstart' in window || navigator.maxTouchPoints > 0 || matchMedia('(poi
 window.addEventListener('touchstart', () => document.body.classList.add('touch'), { once: true, passive: true });
 $('tSneak').addEventListener('click', () => { mods.sneakToggle = !mods.sneakToggle; $('tSneak').blur(); });
 const sprintBtn = $('tSprint');
-sprintBtn.addEventListener('pointerdown', e => { e.preventDefault(); mods.sprint = true; sprintBtn.setPointerCapture(e.pointerId); });
+sprintBtn.addEventListener('pointerdown', e => { e.preventDefault(); mods.sprint = true; try { sprintBtn.setPointerCapture(e.pointerId); } catch {} });
 for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) sprintBtn.addEventListener(ev, () => { mods.sprint = false; });
 $('tDismount').addEventListener('click', () => { if (player.riding) dismountVacuum(); $('tDismount').blur(); });
 $('tutSkip').addEventListener('click', skipTutorial);
+// Joystick: kierunek względem ekranu (jak WASD), wychylenie zmienia prędkość
+const joy = { active: false, x: 0, y: 0, R: 50 };
+{
+  const el = $('joy'), knob = $('joyKnob');
+  const setFrom = e => {
+    const r = el.getBoundingClientRect(), ox = e.clientX - (r.left + r.width / 2), oy = e.clientY - (r.top + r.height / 2);
+    const l = Math.hypot(ox, oy), k = l > joy.R ? joy.R / l : 1;
+    joy.x = ox * k / joy.R; joy.y = oy * k / joy.R;
+    knob.style.transform = `translate(${ox * k}px, ${oy * k}px)`;
+  };
+  const end = () => { joy.active = false; joy.x = joy.y = 0; knob.style.transform = ''; };
+  el.addEventListener('pointerdown', e => { e.preventDefault(); joy.active = true; pointer = null; try { el.setPointerCapture(e.pointerId); } catch {} setFrom(e); });
+  el.addEventListener('pointermove', e => { if (joy.active) setFrom(e); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, end);
+}
+// Przycisk akcji zależny od sytuacji (jak E na klawiaturze)
+function touchAction() {
+  if (state !== 'play') return null;
+  if (player.riding) return { icon: '⬇️', label: 'Zeskocz', run: () => dismountVacuum() };
+  if (player.scene === 'nest' && nearStore() && !player.royal && !player.carry.length && queen.full < 100 && stock > 0) return { icon: '🍞', label: 'Weź', run: takeRoyal };
+  if (player.scene === 'nest' && nearQueen()) return { icon: '👑', label: 'Mrówka', run: () => feedQueen('worker') };
+  return null;
+}
+$('tAction').addEventListener('click', () => { touchAction()?.run(); $('tAction').blur(); });
 $('menuAch').addEventListener('click', () => { renderAchievements(); $('achPanel').classList.toggle('show'); $('help').classList.remove('show'); $('menuAch').blur(); });
 canvas.addEventListener('pointerdown', e => {
   const p = screenPos(e), m = miniRect;
@@ -1559,6 +1605,8 @@ function update(dt) {
   if (move.right) dx++;
   if (move.up) dy--;
   if (move.down) dy++;
+  const joyMag = joy.active ? Math.hypot(joy.x, joy.y) : 0;
+  if (joyMag > 0.15) { dx += joy.x; dy += joy.y; } // joystick dotykowy (ta sama orientacja co WASD)
   if (dx || dy) [dx, dy] = [(dx + dy) / Math.SQRT2, (dy - dx) / Math.SQRT2];
   if (pointer) {
     const t = screenToWorld(pointer.x, pointer.y);
@@ -1583,7 +1631,7 @@ function update(dt) {
   }
   player.sprinting = sprint;
   if (len > 0) {
-    const sp = playerSpeed() * dt * climbSlow(player) * (sneaking() ? 0.5 : sprint ? 1.65 : 1);
+    const sp = playerSpeed() * dt * climbSlow(player) * (sneaking() ? 0.5 : sprint ? 1.65 : 1) * (joyMag > 0.15 ? Math.min(1, 0.3 + joyMag * 0.85) : 1);
     const sc = player.scene, input = Math.atan2(dy, dx);
     const base = sc === 'nest' ? corridorAssist(sc, player.x, player.y, input) : input;
     const room = (x, y) => sc === 'nest' ? -sdNest(x, y) : (walkable(sc, x, y) ? 1 : 0) + (walkable(sc, x * 2 - player.x, y * 2 - player.y) ? 1 : 0);
@@ -2624,7 +2672,10 @@ function updateVacuum(dt) {
 
 function updateHud() {
   statsEl.title = STAGES[prog.stage] ? `Cel: ${STAGES[prog.stage].text}` : 'Wszystkie etapy ukończone';
-  statsEl.textContent = `⭐ Poziom ${level} · ${score} pkt   🍞 ${stock}/${maxStock()}   ${stageHud()}   💤 ${population()}/${maxAnts()}   ⚠️ ${tier()}/${TIER_MAX}${eggs.length ? `   🥚 ${Math.min(...eggs.map(eggLeft))}s` : ''}`;
+  const egg = eggs.length ? Math.min(...eggs.map(eggLeft)) : 0;
+  statsEl.textContent = W < 560
+    ? `⭐${level}  🍞${stock}  ${stageHud().replace(/ {3}/g, ' ').replace('🎯 ', '')}  💤${population()}/${maxAnts()}${egg ? `  🥚${egg}s` : ''}` // telefon: krótko
+    : `⭐ Poziom ${level} · ${score} pkt   🍞 ${stock}/${maxStock()}   ${stageHud()}   💤 ${population()}/${maxAnts()}   ⚠️ ${tier()}/${TIER_MAX}${egg ? `   🥚 ${egg}s` : ''}`;
   $('xpbar').style.width = `${(xp / xpNeed()) * 100}%`;
   $('hpfill').style.width = `${Math.max(0, player.hp / playerMaxHp()) * 100}%`;
   $('hptext').textContent = `❤️ ${Math.ceil(player.hp)} / ${playerMaxHp()}`;
@@ -5950,10 +6001,15 @@ function drawLighting() {
 function syncPlayUI() {
   const play = state === 'play' && !!player;
   $('sneak').classList.toggle('show', play && sneaking());
-  $('touchCtl').classList.toggle('on', play && player.scene === 'salon' && !player.dogDeath);
+  $('touchCtl').classList.toggle('on', play && !player.dogDeath && !mapOpen);
+  $('joy').classList.toggle('on', play && !player.dogDeath && !mapOpen);
   $('tSneak').classList.toggle('active', play && sneaking());
   $('tSprint').classList.toggle('active', play && !!player.sprinting);
-  $('tDismount').classList.toggle('hidden', !(play && player.riding));
+  $('tDismount').classList.add('hidden'); // zeskok jest pod przyciskiem akcji
+  const act = play ? touchAction() : null, ab = $('tAction');
+  ab.classList.toggle('hidden', !act);
+  const html = act ? `${act.icon}<small>${act.label}</small>` : '';
+  if (ab.innerHTML !== html) ab.innerHTML = html;
   const showTut = play && !tut.done;
   $('tut').classList.toggle('show', showTut);
   if (showTut) {
