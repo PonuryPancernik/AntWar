@@ -1378,10 +1378,10 @@ let prog = { stage: 0, enemyWins: 0, ach: [] };
 const aliveAnts = () => workers.filter(w => !w.dead).length;
 const STAGES = [
   { icon: '🐜', text: 'Zbierz 20 mrówek w kolonii', get: () => [aliveAnts(), 20], reward: 0 },
-  { icon: '⚔️', text: 'Pokonaj wrogą kolonię niebieskich mrówek', get: () => [prog.enemyWins, 1], reward: 40 },
+  { icon: '⚔️', text: 'Pokonaj wrogą kolonię niebieskich mrówek', get: () => DIFF().peace ? [1, 1] : [prog.enemyWins, 1], reward: 40 }, // w trybie bez wrogów etap się zalicza
   { icon: '🏗️', text: 'Zbuduj wszystkie budynki', get: () => [BUILDINGS.filter(b => has(b.id)).length, BUILDINGS.length], reward: 50 },
   { icon: '👑', text: 'Rozbuduj kolonię do 40 mrówek', get: () => [aliveAnts(), 40], reward: 60 },
-  { icon: '🏆', text: 'Pokonaj wrogą kolonię 3 razy', get: () => [prog.enemyWins, 3], reward: 100 },
+  { icon: '🏆', text: 'Pokonaj wrogą kolonię 3 razy', get: () => DIFF().peace ? [1, 1] : [prog.enemyWins, 3], reward: 100 },
 ];
 const ACH = [
   { id: 'food', icon: '🍞', name: 'Pierwszy kęs', desc: 'Zanieś pierwsze jedzenie do spiżarni' },
@@ -3306,8 +3306,12 @@ function antMats(pal) {
   return antMatCache.get(pal);
 }
 const ANT_SCALE = 0.7; // wspólna skala wszystkich mrówek (gracz, robotnice, wrogowie, królowa)
-let santaCache = null;
-const santaMats = () => santaCache ??= { red: std('#dc2626', 0.75), fur: std('#fdfdfd', 0.95) };
+let santaCache = null, hatCache = null;
+const hatMats = () => hatCache ??= { cloth: std('#7c4a1e', 0.9), button: std('#fbbf24', 0.5), straw: std('#e9c46a', 0.85), band: std('#b91c1c', 0.6) };
+const santaMats = () => santaCache ??= {
+  red: std('#dc2626', 0.75), fur: std('#fdfdfd', 0.95), brims: new Map(),
+  brim(hs) { if (!this.brims.has(hs)) this.brims.set(hs, new THREE.TorusGeometry(2.55 * hs, 0.75 * hs, 8, 20)); return this.brims.get(hs); },
+};
 function makeAnt(pal, s, opts = {}) {
   const M = antMats(pal), g = new THREE.Group();
   const hs = opts.head || 1, jw = opts.jaws || 1, hx = 7 + (hs - 1) * 2.5;
@@ -3348,24 +3352,24 @@ function makeAnt(pal, s, opts = {}) {
     }
   }
   if (opts.hat === 'cap') {
-    const cloth = std('#7c4a1e', 0.9), cap = new THREE.Group();
+    const cloth = hatMats().cloth, cap = new THREE.Group();
     cap.position.set(hx - 0.2, 5 + 2.3 * hs, 0); cap.rotation.z = -0.08;
     mesh(HEMI, cloth, 0, 0, 0, 3.1, 2, 3.1, cap);
     mesh(CYL_HI, cloth, 2.6, 0.1, 0, 2.2, 0.3, 2.4, cap);
-    mesh(SPH_LO, std('#fbbf24', 0.5), 0, 2, 0, 0.6, 0.6, 0.6, cap);
+    mesh(SPH_LO, hatMats().button, 0, 2, 0, 0.6, 0.6, 0.6, cap);
     g.add(cap);
   } else if (opts.hat) {
-    const straw = std('#e9c46a', 0.85), hat = new THREE.Group();
+    const straw = hatMats().straw, hat = new THREE.Group();
     hat.position.set(hx - 0.3, 5 + 2.6 * hs, 0); hat.rotation.z = 0.12;
     mesh(CYL_HI, straw, 0, 0, 0, 5.2, 0.35, 5.2, hat);
     mesh(CYL_HI, straw, 0, 1.2, 0, 2.6, 2.4, 2.6, hat);
-    mesh(CYL_HI, std('#b91c1c', 0.6), 0, 0.55, 0, 2.7, 0.6, 2.7, hat);
+    mesh(CYL_HI, hatMats().band, 0, 0.55, 0, 2.7, 0.6, 2.7, hat);
     g.add(hat);
   } else if (opts.santa !== false) {
     // Czapka Mikołaja: czerwony stożek przechylony do tyłu, z opadającym czubkiem, białym futerkiem i pomponem
     const S = santaMats(), hat = new THREE.Group();
     hat.position.set(hx - 0.4 * hs, 5 + 2.25 * hs, 0); hat.rotation.z = 0.32;
-    const brim = mesh(new THREE.TorusGeometry(2.55 * hs, 0.75 * hs, 8, 20), S.fur, 0, 0, 0, 1, 1, 1, hat);
+    const brim = mesh(S.brim(hs), S.fur, 0, 0, 0, 1, 1, 1, hat); // wspólna geometria (bez wycieku przy nowych mrówkach)
     brim.rotation.x = Math.PI / 2;
     mesh(CONE, S.red, 0, 2.4 * hs, 0, 2.5 * hs, 4.8 * hs, 2.5 * hs, hat);
     const tip = new THREE.Group(); tip.position.set(0, 4.6 * hs, 0); tip.rotation.z = 1.0; hat.add(tip);
